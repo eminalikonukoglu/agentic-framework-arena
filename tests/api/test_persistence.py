@@ -123,7 +123,10 @@ def test_state_file_grows_no_more_via_terminal_events(tmp_path, monkeypatch):
         test_client.post(f"/v1/experiments/{exp['id']}/run")
         deadline = time.time() + 120
         while time.time() < deadline:
-            if test_client.get(f"/v1/experiments/{exp['id']}").json()["status"] == "completed":
+            body = test_client.get(f"/v1/experiments/{exp['id']}").json()
+            # terminal status may be observed BEFORE the async finalize sets the
+            # offload flag (sidecar write happens off the lock) → wait for both
+            if body["status"] == "completed" and body.get("events_offloaded"):
                 break
             time.sleep(0.5)
         state.flush_now()

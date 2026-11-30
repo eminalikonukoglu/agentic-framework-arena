@@ -5,10 +5,12 @@ run_system.bat now starts the API through this script instead of a bare uvicorn:
 - **Single-instance lock** (`data/api.lock`, msvcrt byte-range lock): a second
   API instance cannot silently bind-conflict or double-persist the state file
   (F-03 trigger from the rev-2 audit: two live uvicorn instances were observed).
-- **Real HTTP health probe** every 2 s (timeout 1 s): a process being "alive"
-  without a LISTENING socket (the F-02 symptom) is detected as unhealthy.
-- **Auto-restart** after 3 consecutive failures: kills the whole child tree and
-  boots a fresh `arena_api.serve.py` process. Supervisor events go to
+- **Real HTTP health probe** every 2 s (timeout 3 s): a process being "alive"
+  without a LISTENING socket (the F-02 symptom) is detected as unhealthy; a
+  busy-but-alive server answering within 3 s is NOT counted as a failure.
+- **Auto-restart** after 3 consecutive failures: graceful CTRL_BREAK first
+  (uvicorn shutdown → lifespan flush, no data loss), then hard tree-kill.
+  Boot grace is re-granted per child, so a restart never cascades.
   `logs/supervisor.log`, API output to `logs/api.log` (via serve.py log config).
 
 Usage:  python scripts/supervise_api.py [--host 127.0.0.1] [--port 8080]
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 import msvcrt
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -86,6 +89,8 @@ def _start_child(host: str, port: int) -> subprocess.Popen[bytes]:
         [sys.executable, str(SERVE_SCRIPT), "--host", host, "--port", str(port)],
         cwd=str(ROOT),
         env=_child_env(),
+        # Own process group so the graceful CTRL_BREAK below reaches only the child.
+        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
     )
 
 
@@ -93,6 +98,18 @@ def _kill_tree(process: subprocess.Popen[bytes]) -> None:
     if process.poll() is not None:
         return
     _log(f"killing API child tree pid={process.pid}")
+    # Graceful first: CTRL_BREAK → uvicorn shuts down → lifespan flush persists
+    # the debounced state (a hard kill loses the last <0.5 s of writes).
+    try:
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    except (OSError, ValueError):
+        pass
+    try:
+        process.wait(timeout=8)
+        _log("child exited gracefully")
+        return
+    except subprocess.TimeoutExpired:
+        pass
     try:
         subprocess.run(
             ["taskkill", "/PID", str(process.pid), "/T", "/F"],
@@ -126,19 +143,23 @@ def main() -> None:
 
     health_url = f"http://{args.host}:{args.port}/healthz"
     child = _start_child(args.host, args.port)
+    child_started = time.monotonic()
     consecutive_failures = 0
     ever_healthy = False  # warm-up grace: don't count pre-boot failures (API needs ~5-8 s)
+    BOOT_GRACE_S = 90  # per CHILD: every restart re-grants boot time (rev-2 gate finding:
+    # a supervisor-lifetime grace turned every restart into a restart loop)
+    PROBE_TIMEOUT_S = 3.0  # a busy-but-alive server answering in 1-3 s is NOT a failure
     _log(f"supervising {health_url} (restart after {args.fail_threshold} failed probes)")
 
     try:
         while True:
             time.sleep(2)
-            if _probe(health_url):
+            if _probe(health_url, timeout=PROBE_TIMEOUT_S):
                 consecutive_failures = 0
                 ever_healthy = True
                 continue
-            if not ever_healthy:
-                continue  # still warming up
+            if not ever_healthy or (time.monotonic() - child_started) < BOOT_GRACE_S:
+                continue  # still warming up (first boot or a fresh restart)
             consecutive_failures += 1
             _log(f"health probe FAILED ({consecutive_failures}/{args.fail_threshold})")
             if consecutive_failures < args.fail_threshold:
@@ -146,7 +167,9 @@ def main() -> None:
             _log("failure threshold reached — restarting API child")
             _kill_tree(child)
             child = _start_child(args.host, args.port)
+            child_started = time.monotonic()
             consecutive_failures = 0
+            ever_healthy = False  # re-grant boot grace for the new child
     except KeyboardInterrupt:
         _log("supervisor interrupted; shutting down API child")
     finally:

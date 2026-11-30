@@ -345,7 +345,7 @@ def create_app() -> FastAPI:
     async def system_status() -> dict[str, Any]:
         fixture = runner.fixture_state()
         with state.lock:
-            usage_totals = state.usage_totals(list(state.candidates))
+            usage_totals = state.global_usage_totals()
         return {
             "api": "healthy",
             "frameworks": len(runner.DEFAULT_FRAMEWORKS),
@@ -647,9 +647,10 @@ def create_app() -> FastAPI:
     @app.get("/v1/experiments/{exp_id}/comparison")
     async def get_experiment_comparison(exp_id: str) -> dict[str, Any]:
         exp = state.experiment(exp_id)
+        cands_map = state.candidates_of(exp)  # terminal-offloaded experiments hydrate lazily
         comparisons = []
         for cid in exp["candidates"]:
-            can = state.candidates[cid]
+            can = cands_map[cid]
             comparisons.append({
                 "candidate_id": can["id"],
                 "framework_id": can["framework_id"],
@@ -667,18 +668,19 @@ def create_app() -> FastAPI:
             "threshold": exp["threshold"],
             "repetitions": exp["repetitions"],
             "fixture": exp.get("fixture"),
-            "usage_totals": state.usage_totals(exp["candidates"]),
+            "usage_totals": state.usage_totals_for(exp),
             "comparisons": comparisons,
         }
 
     @app.post("/v1/experiments/{exp_id}/rankings")
     async def calculate_rankings(exp_id: str, req: RankingRequest) -> dict[str, Any]:
         exp = state.experiment(exp_id)
+        cands_map = state.candidates_of(exp)  # terminal-offloaded experiments hydrate lazily
         data: list[CandidateBenchmarkData] = []
         below_quality: list[str] = []
         unmeasured: list[str] = []  # F-32: cancelled/failed candidates must stay visible
         for cid in exp["candidates"]:
-            can = state.candidates[cid]
+            can = cands_map[cid]
             m = can["metrics"]
             ev = can["evaluation"]
             if not m or not ev:

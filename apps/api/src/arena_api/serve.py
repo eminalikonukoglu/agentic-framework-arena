@@ -78,13 +78,15 @@ def _log_config() -> dict[str, object]:
                 "encoding": "utf-8",
                 "delay": True,
             },
-            "console": {"class": "logging.StreamHandler", "formatter": "default", "stream": "ext://sys.stderr"},
         },
         "loggers": {
-            "uvicorn": {"handlers": ["console", "file"], "level": "INFO", "propagate": False},
+            # rev-2 gate finding: stderr is a PIPE under the supervisor — a slow
+            # consumer blocks the event loop for seconds on every access-log line.
+            # The rotating file above is the durable record; console is noise.
+            "uvicorn": {"handlers": ["file"], "level": "INFO", "propagate": False},
             "uvicorn.error": {"level": "INFO"},
-            "uvicorn.access": {"handlers": ["console", "file"], "level": "INFO", "propagate": False},
-            "arena": {"handlers": ["console", "file"], "level": "INFO", "propagate": False},
+            "uvicorn.access": {"handlers": ["file"], "level": "INFO", "propagate": False},
+            "arena": {"handlers": ["file"], "level": "INFO", "propagate": False},
         },
     }
 

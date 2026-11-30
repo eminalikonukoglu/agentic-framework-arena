@@ -27,6 +27,7 @@ DEFAULT_THRESHOLD = 0.90
 
 ACTIVE = {"running", "paused", "cancelling"}  # F-37: cancelling is a live, recoverable state
 RUNNABLE = {"built", "completed", "cancelled", "failed"}
+TERMINAL = {"completed", "failed", "cancelled"}
 
 # Sources that carry exact, non-estimated token counts (ADR-0006): provider-reported
 # ledger records, directly measured values, and BPE-derived counts over the exact wire payload.
@@ -67,6 +68,10 @@ class ArenaState:
         self.experiments: dict[str, dict[str, Any]] = {}
         self.candidates: dict[str, dict[str, Any]] = {}
         self.exports: dict[str, dict[str, Any]] = {}
+        # rev-2 gate finding: terminal candidates live in per-experiment sidecar
+        # files; hydrated blobs are cached here (immutable after terminal → never
+        # invalidated except by a re-run in start()). NOT part of _serialize.
+        self._cand_cache: dict[str, dict[str, dict[str, Any]]] = {}
         self._pause: dict[str, threading.Event] = {}
         self._cancel: dict[str, threading.Event] = {}
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -99,6 +104,7 @@ class ArenaState:
         self.experiments = data.get("experiments", {})
         self.candidates = data.get("candidates", {})
         self.exports = data.get("exports", {})
+        migrated = False
         for exp in self.experiments.values():  # a restart interrupts running work
             if exp["status"] in ACTIVE:
                 exp["status"] = "failed"
@@ -107,21 +113,23 @@ class ArenaState:
                     cand = self.candidates.get(cid)
                     if cand and cand["status"] in {"queued", "running"}:
                         cand["status"] = "failed"
-            elif exp.get("events"):
-                # Faz 1.3: migrate legacy in-state event logs of terminal
-                # experiments to their per-experiment file so the main state
-                # stops growing monotonically.
-                try:
-                    self._offload_terminal_events(exp)
-                except OSError as exc:  # never let migration break startup
-                    logger.warning("event offload failed for %s: %s", exp.get("id"), exc)
+                migrated = self._finalize_terminal_offload(exp) or migrated
+            elif exp["status"] in TERMINAL:
+                # Faz 1.3 + rev-2 gate finding: migrate legacy in-state event logs
+                # AND candidate records of terminal experiments to their
+                # per-experiment files so the main state file stops growing with
+                # completed runs (a 15 MB dump froze the loop for ~300 ms per save).
+                migrated = self._finalize_terminal_offload(exp) or migrated
+        if migrated:
+            self.save()  # sync (pre-serve): persist the slimmed state immediately
 
     def save(self) -> None:
         """Schedule a debounced background persist. Never raises, never blocks on I/O.
 
         Called from async handlers (event-loop thread) → a sweeper task serializes
-        state under the lock and offloads the disk write to a worker thread.
-        Called from sync contexts (tests, shutdown) → synchronous hardened write.
+        state OFF the loop thread (retry-safe) and offloads the disk write to a
+        worker thread. Called from sync contexts (tests, shutdown) → synchronous
+        hardened write.
         """
         if not self.state_file:
             return
@@ -135,22 +143,58 @@ class ArenaState:
             self._sweeper_task = loop.create_task(self._persist_sweeper())
 
     async def _persist_sweeper(self) -> None:
-        """Single loop-side sweeper: dump (under lock, mutation-safe) then write off-loop."""
+        """Coalescing persister: nothing heavy ever runs on the loop thread.
+
+        rev-2/3 (gate finding): the state file grew past 7 MB under sustained load
+        and a loop-thread json.dumps of that size starved the event loop (health
+        probes timed out, p95 latency ~1.5 s). Serialization now happens in the
+        worker thread with a bounded retry against concurrent mutations; the loop
+        only flips dirty/busy flags. Writes stay off-loop as before.
+        """
+        min_interval = 0.5  # coalesce storms: at most ~2 dumps/second
+        last_dump = 0.0
+        last_cost = 0.0
         while True:
-            if not self._dirty.is_set():
-                await asyncio.sleep(0.1)
-                continue
-            if self._write_pending:  # a payload is already queued; keep the dirty flag
+            if not self._dirty.is_set() or self._write_pending:
                 await asyncio.sleep(0.05)
                 continue
+            # Adaptive: on a slow disk (corporate EDR scans every replaced file),
+            # back off so total disk share stays bounded (rev-2 gate finding).
+            wait = max(0.5, min(5.0, 2.0 * last_cost)) - (time.monotonic() - last_dump)
+            if wait > 0:
+                await asyncio.sleep(wait)
             self._dirty.clear()
-            with self.lock:  # dumps on the loop thread: no cross-thread dict iteration
-                payload = self._serialize()
             self._write_pending = True
+            started = time.monotonic()
             try:
+                payload = await asyncio.to_thread(self._serialize_threadsafe)
                 await asyncio.to_thread(self._write_payload, payload)
+            except Exception as exc:  # pragma: no cover — the persister must never die
+                logger.error("background persist failed; will retry: %r", exc)
+                self._dirty.set()  # lost this cycle → retry on the next tick
             finally:
                 self._write_pending = False
+            took = time.monotonic() - started
+            last_cost = took
+            if took > 0.5:
+                logger.warning("slow background persist: %.0f ms (state size drivers: experiments=%d candidates=%d)",
+                               took * 1000, len(self.experiments), len(self.candidates))
+            last_dump = time.monotonic()
+
+    def _serialize_threadsafe(self) -> str:
+        """Serialize off-loop. Concurrent mutations may resize dicts mid-walk →
+        RuntimeError → bounded retry. A torn-but-valid snapshot is acceptable
+        (atomic replace + the next save supersedes it). Last resort: exact dump
+        under the lock."""
+        for attempt in range(4):
+            try:
+                return self._serialize()
+            except RuntimeError:
+                if attempt == 3:
+                    with self.lock:
+                        return self._serialize()
+                time.sleep(0.02 * (attempt + 1))
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def _serialize(self) -> str:
         return json.dumps(
@@ -162,6 +206,7 @@ class ArenaState:
                 "exports": self.exports,
             },
             ensure_ascii=False,
+            separators=(",", ":"),  # rev-2 gate finding: ~11% smaller dump, cheaper GIL hold
         )
 
     def _write_payload(self, payload: str) -> None:
@@ -213,9 +258,43 @@ class ArenaState:
 
     def candidate(self, candidate_id: str) -> dict[str, Any]:
         cand = self.candidates.get(candidate_id)
-        if not cand:
-            raise ResourceNotFoundError("Candidate", candidate_id)
-        return cand
+        if cand:
+            return cand
+        # Terminal-offloaded experiment: locate the owner and hydrate from the
+        # sidecar file (cached; immutable after terminal).
+        for exp in self.experiments.values():
+            if candidate_id in exp.get("candidates", []):
+                return self.candidates_of(exp)[candidate_id]
+        raise ResourceNotFoundError("Candidate", candidate_id)
+
+    def _load_cand_file(self, exp_id: str) -> dict[str, dict[str, Any]]:
+        if self.state_file is None:
+            return {}
+        path = self.state_file.parent / "candidates" / f"{exp_id}.json"
+        try:
+            return json.loads(path.read_text(encoding="utf-8")).get("candidates", {})
+        except (OSError, ValueError):
+            return {}
+
+    def candidates_of(self, exp: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """cid → candidate map for one experiment.
+
+        Active experiments live in ``state.candidates``; terminal experiments keep
+        their records in an offloaded sidecar file (Faz 1.3 sibling of the event
+        offload) that is hydrated on first access and cached — the file is
+        immutable once terminal, so the cache never goes stale (start() clears it
+        on a re-run).
+        """
+        ids = exp.get("candidates", [])
+        live = {cid: self.candidates[cid] for cid in ids if cid in self.candidates}
+        if exp.get("candidates_offloaded"):
+            blob = self._cand_cache.get(exp["id"])
+            if blob is None:
+                blob = self._load_cand_file(exp["id"])
+                self._cand_cache[exp["id"]] = blob
+            for cid, cand in blob.items():
+                live.setdefault(cid, cand)  # live records win if both exist
+        return live
 
     # ------------------------------------------------------------------ views
     def usage_totals(self, candidate_ids: list[str]) -> dict[str, Any]:
@@ -255,15 +334,96 @@ class ArenaState:
         totals["exact"] = all(s in EXACT_USAGE_SOURCES or s == "none" for s in sources)
         return totals
 
+    def usage_totals_for(self, exp: dict[str, Any]) -> dict[str, Any]:
+        """Per-experiment usage totals, offload-aware.
+
+        Terminal experiments use the stats snapshot frozen at finalize (no file
+        I/O); legacy terminal records without a snapshot get one backfilled from
+        their hydrated sidecar file once.
+        """
+        if exp.get("candidates_offloaded"):
+            self._ensure_terminal_snapshots(exp)
+            snap = exp.get("usage_totals_snapshot")
+            if snap is not None:
+                return dict(snap)
+        return self.usage_totals(list(exp.get("candidates", [])))
+
+    def global_usage_totals(self) -> dict[str, Any]:
+        """System-wide token usage: snapshots for terminal experiments, live
+        aggregation for active ones. Replaces summing ``state.candidates`` raw,
+        which under-counts once terminal candidates are offloaded."""
+        numeric = (
+            "prompt_tokens",
+            "completion_tokens",
+            "reasoning_tokens",
+            "cached_prompt_tokens",
+            "requests",
+            "candidates_counted",
+            "candidates_pending",
+        )
+        totals: dict[str, Any] = {k: 0 for k in numeric}
+        totals["total_tokens"] = 0
+        sources: set[str] = set()
+        exact_all = True
+        for exp in self.experiments.values():
+            sub = self.usage_totals_for(exp)
+            for k in numeric:
+                totals[k] += int(sub.get(k) or 0)
+            totals["total_tokens"] += int(sub.get("total_tokens") or 0)
+            sources.add(sub.get("source", "none"))
+            if not sub.get("exact", True):
+                exact_all = False
+        totals["source"] = next(iter(sources)) if len(sources) == 1 else ("mixed" if sources else "none")
+        totals["exact"] = exact_all
+        return totals
+
+    def _ensure_terminal_snapshots(self, exp: dict[str, Any]) -> None:
+        """Backfill the terminal stats snapshot for legacy offloaded experiments.
+
+        No-op when the snapshot already exists (the normal path freezes it in
+        memory right before the sidecar write). A backfill schedules one save so
+        the snapshot lands in the main state file.
+        """
+        if not exp.get("candidates_offloaded"):
+            return
+        if "usage_totals_snapshot" in exp and "terminal_counts" in exp and "terminal_frameworks" in exp:
+            return
+        cands = list(self.candidates_of(exp).values())
+        exp["usage_totals_snapshot"] = self.usage_totals(list(self.candidates_of(exp)))
+        exp["terminal_frameworks"] = [c["framework_id"] for c in cands]
+        exp["terminal_counts"] = {
+            "completed": sum(1 for c in cands if c["status"] == "completed"),
+            "failed": sum(1 for c in cands if c["status"] == "failed"),
+            "cancelled": sum(1 for c in cands if c["status"] == "cancelled"),
+        }
+        exp["terminal_total"] = len(cands)
+        self.save()
+
     def candidate_view(self, cand: dict[str, Any]) -> dict[str, Any]:
         """Candidate without the (large) source code."""
         return {k: v for k, v in cand.items() if k != "code"}
 
     def summary(self, exp: dict[str, Any]) -> dict[str, Any]:
-        cands = [self.candidates[c] for c in exp["candidates"] if c in self.candidates]
-        completed = [c for c in cands if c["status"] == "completed"]
-        failed = [c for c in cands if c["status"] == "failed"]
-        cancelled = [c for c in cands if c["status"] == "cancelled"]
+        if exp.get("candidates_offloaded"):
+            # Terminal + offloaded: answer purely from the frozen snapshot — the
+            # experiments LIST renders this for every experiment on every poll,
+            # so it must never touch sidecar files (gate finding: unbounded I/O).
+            self._ensure_terminal_snapshots(exp)  # legacy backfill; no-op when present
+            counts = exp.get("terminal_counts", {})
+            completed = counts.get("completed", 0)
+            failed = counts.get("failed", 0)
+            cancelled = counts.get("cancelled", 0)
+            frameworks = exp.get("terminal_frameworks", [])
+            total = exp.get("terminal_total", len(exp.get("candidates", [])))
+            usage = dict(exp.get("usage_totals_snapshot") or {})
+        else:
+            cands = [self.candidates[c] for c in exp["candidates"] if c in self.candidates]
+            completed = sum(1 for c in cands if c["status"] == "completed")
+            failed = sum(1 for c in cands if c["status"] == "failed")
+            cancelled = sum(1 for c in cands if c["status"] == "cancelled")
+            frameworks = [c["framework_id"] for c in cands]
+            total = len(cands)
+            usage = self.usage_totals(list(exp["candidates"]))
         return {
             "id": exp["id"],
             "spec_id": exp["spec_id"],
@@ -272,23 +432,22 @@ class ArenaState:
             "created_at": exp["created_at"],
             "started_at": exp.get("started_at"),
             "finished_at": exp.get("finished_at"),
-            "frameworks": [c["framework_id"] for c in cands],
-            "completed_count": len(completed),
-            "failed_count": len(failed),
-            "cancelled_count": len(cancelled),
-            "finished_count": len(completed) + len(failed) + len(cancelled),
-            "total_count": len(cands),
+            "frameworks": frameworks,
+            "completed_count": completed,
+            "failed_count": failed,
+            "cancelled_count": cancelled,
+            "finished_count": completed + failed + cancelled,
+            "total_count": total,
             "model_snapshot": exp["model_snapshot"],
-            "usage_totals": self.usage_totals(exp["candidates"]),
+            "usage_totals": usage,
         }
 
     def detail(self, exp: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
             body = {k: v for k, v in exp.items() if k != "events"}
             body["event_count"] = len(exp.get("events", []))
-            body["candidate_details"] = [
-                self.candidate_view(self.candidates[c]) for c in exp["candidates"] if c in self.candidates
-            ]
+            cands_map = self.candidates_of(exp)
+            body["candidate_details"] = [self.candidate_view(cands_map[c]) for c in exp["candidates"] if c in cands_map]
             body["summary"] = self.summary(exp)
             return json.loads(json.dumps(body, default=str))
 
@@ -362,6 +521,34 @@ class ArenaState:
             raise IllegalStateTransitionError(exp["status"], "running")
         previous_status = exp["status"]
         with self.lock:
+            # Re-run of a terminal experiment that had its records offloaded:
+            # hydrate the candidates back into live state and drop the stale
+            # sidecar files — this run supersedes them, and the next finalize
+            # must write fresh ones (flag-presence would make the offload a
+            # no-op and resurrect the old run's data).
+            if exp.get("candidates_offloaded"):
+                for cid, cand in self.candidates_of(exp).items():
+                    self.candidates[cid] = cand
+                exp.pop("candidates_offloaded", None)
+                exp.pop("usage_totals_snapshot", None)
+                exp.pop("terminal_frameworks", None)
+                exp.pop("terminal_counts", None)
+                exp.pop("terminal_total", None)
+                self._cand_cache.pop(exp["id"], None)
+                if self.state_file is not None:
+                    sidecar = self.state_file.parent / "candidates" / f"{exp['id']}.json"
+                    try:
+                        sidecar.unlink(missing_ok=True)
+                    except OSError as exc:  # stale file → offload skips the write; log loudly
+                        logger.warning("stale candidate sidecar could not be removed for %s: %s", exp["id"], exc)
+            if exp.get("events_offloaded"):
+                exp.pop("events_offloaded", None)
+                if self.state_file is not None:
+                    sidecar = self.state_file.parent / "events" / f"{exp['id']}.json"
+                    try:
+                        sidecar.unlink(missing_ok=True)
+                    except OSError as exc:
+                        logger.warning("stale event sidecar could not be removed for %s: %s", exp["id"], exc)
             exp.update(
                 {"status": "running", "started_at": now_iso(), "finished_at": None, "error": None, "events": [], "event_seq": 0}
             )
@@ -484,6 +671,9 @@ class ArenaState:
                 exp["status"] = "failed"
                 exp["error"] = exp.get("error") or "Orkestratör görevi bulunamadı; deney kurtarılamaz durumdaydı."
                 exp["finished_at"] = now_iso()
+                # Healed-to-terminal: apply the same offload housekeeping as a
+                # normal finalize (previously events were left in state here too).
+                self._finalize_terminal_offload(exp)
 
     # ------------------------------------------------------------------ orchestrator
     async def _orchestrate(self, exp_id: str) -> None:
@@ -523,32 +713,149 @@ class ArenaState:
                         cand["status"] = "failed"
             self.add_event(exp, None, "experiment.failed", {"error": exp["error"]})
         finally:
-            with self.lock:
-                # Faz 1.3: terminal experiments drop their (bounded) event log into a
-                # dedicated file so the main state file stops growing monotonically.
-                try:
-                    self._offload_terminal_events(exp)
-                except OSError as exc:
-                    logger.warning("event offload failed for %s: %s", exp_id, exc)
+            # Faz 1.3 + rev-2 gate finding: terminal experiments drop their event
+            # log AND candidate records into dedicated sidecar files; the fsync'd
+            # writes happen off the lock and off the loop thread.
+            await self._afinalize_terminal_offload(exp)
             self.save()
 
-    def _offload_terminal_events(self, exp: dict[str, Any]) -> None:
-        """Move a terminal experiment's event log to data/events/{exp_id}.json (once)."""
-        if not self.state_file or exp.get("events_offloaded") or not exp.get("events"):
-            return
+    # ---------------------------------------------------------------- terminal offload
+    # rev-2 gate finding: the main state file grew to 15 MB (~87% candidate records
+    # incl. generated source) and every save re-encoded it while holding the GIL,
+    # stalling the loop for hundreds of ms under load. Terminal experiments now
+    # drop their event log (Faz 1.3) AND candidate records into per-experiment
+    # sidecar files; reads hydrate lazily via candidates_of().
+    #
+    # The write sequence is prepare → write → complete: the (possibly slow, fsync'd)
+    # file I/O happens OUTSIDE the state lock, and the in-memory pop + flags only
+    # happen AFTER a successful write — a failed write loses nothing (records stay
+    # in live state) and the next terminal touch retries idempotently.
+
+    def _prepare_terminal_offload(self, exp: dict[str, Any]) -> dict[str, Any]:
+        """Snapshot list-view facts and copy the terminal payloads. NO file I/O —
+        safe to call under the state lock. Returns the jobs for _write_offload_files."""
+        exp_id = exp["id"]
+        prep: dict[str, Any] = {"exp_id": exp_id, "events_payload": None, "candidates_payload": None}
+        self._snapshot_terminal_stats(exp)
+        if self.state_file is None:
+            return prep
         events_dir = self.state_file.parent / "events"
-        events_dir.mkdir(parents=True, exist_ok=True)
-        path = events_dir / f"{exp['id']}.json"
-        if not path.exists():
-            payload = {"experiment_id": exp["id"], "last_seq": exp.get("event_seq", 0), "events": exp["events"]}
+        if exp.get("events") and not (events_dir / f"{exp_id}.json").exists():
+            prep["events_payload"] = {
+                "experiment_id": exp_id,
+                "last_seq": exp.get("event_seq", 0),
+                "events": list(exp["events"]),  # shallow copy: terminal events are frozen
+            }
+        cand_dir = self.state_file.parent / "candidates"
+        if exp.get("candidates") and not exp.get("candidates_offloaded"):
+            blob = {cid: dict(self.candidates[cid]) for cid in exp["candidates"] if cid in self.candidates}
+            if blob:
+                prep["candidates_payload"] = {"experiment_id": exp_id, "candidates": blob}
+        return prep
+
+    @staticmethod
+    def _write_offload_files(prep: dict[str, Any], state_file: Path) -> None:
+        """Sidecar writes: unique tmp → fsync → os.replace, one file per payload.
+        Raises OSError; callers decide whether that aborts the offload (it must:
+        flags are only set after a successful write)."""
+        for subdir, key in (("events", "events_payload"), ("candidates", "candidates_payload")):
+            payload = prep.get(key)
+            if payload is None:
+                continue
+            target_dir = state_file.parent / subdir
+            target_dir.mkdir(parents=True, exist_ok=True)
+            path = target_dir / f"{prep['exp_id']}.json"
+            if path.exists():  # already written by an earlier attempt: same frozen content
+                continue
             tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
             with open(tmp, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(payload, ensure_ascii=False))
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, path)
-        exp["events_offloaded"] = True
-        exp["events"] = []
+
+    def _complete_terminal_offload(self, exp: dict[str, Any], prep: dict[str, Any]) -> None:
+        """Apply the in-memory effects after a SUCCESSFUL sidecar write:
+        drop the offloaded records from live state and set the flags. Idempotent."""
+        if prep.get("events_payload") is not None or exp.get("events_offloaded"):
+            exp["events_offloaded"] = True
+            exp["events"] = []
+        if prep.get("candidates_payload") is not None and not exp.get("candidates_offloaded"):
+            for cid in prep["candidates_payload"]["candidates"]:
+                self.candidates.pop(cid, None)
+            exp["candidates_offloaded"] = True
+
+    async def _afinalize_terminal_offload(self, exp: dict[str, Any]) -> None:
+        """Async finalize for the orchestrator: sidecar fsyncs off the lock, off the loop."""
+        if exp["status"] not in TERMINAL:
+            return
+        with self.lock:
+            prep = self._prepare_terminal_offload(exp)
+        self.save()
+        if prep["events_payload"] is None and prep["candidates_payload"] is None:
+            return
+        try:
+            started = time.monotonic()
+            await asyncio.to_thread(self._write_offload_files, prep, self.state_file)
+            took = time.monotonic() - started
+            if took > 0.5:
+                logger.warning("slow terminal offload for %s: %.0f ms", exp.get("id"), took * 1000)
+        except OSError as exc:
+            # Nothing is lost: the records remain in live state; a later terminal
+            # touch (or restart migration) retries the write.
+            logger.warning("sidecar write failed for %s: %s", exp.get("id"), exc)
+            return
+        with self.lock:
+            self._complete_terminal_offload(exp, prep)
+            self.save()
+    def _snapshot_terminal_stats(self, exp: dict[str, Any]) -> bool:
+        """Freeze the list-view facts that would otherwise need the offloaded
+        candidates (usage totals, per-status counts, framework list).
+
+        Must run while the candidates are still in memory, i.e. during the
+        prepare phase. Guarded so a repeated call never overwrites a real
+        snapshot with an empty one (candidates are gone after the offload).
+        Returns True when new snapshot keys were written.
+        """
+        if exp.get("candidates_offloaded") or exp.get("usage_totals_snapshot") is not None:
+            return False
+        ids = exp.get("candidates", [])
+        cands = [self.candidates[c] for c in ids if c in self.candidates]
+        exp["usage_totals_snapshot"] = self.usage_totals(ids)
+        exp["terminal_frameworks"] = [c["framework_id"] for c in cands]
+        exp["terminal_counts"] = {
+            "completed": sum(1 for c in cands if c["status"] == "completed"),
+            "failed": sum(1 for c in cands if c["status"] == "failed"),
+            "cancelled": sum(1 for c in cands if c["status"] == "cancelled"),
+        }
+        exp["terminal_total"] = len(cands)
+        return True
+
+    def _finalize_terminal_offload(self, exp: dict[str, Any]) -> bool:
+        """SYNC terminal housekeeping for the zombie heal and the startup migration
+        (both rare/synchronous paths). Never raises; returns True when any
+        in-memory structure changed (the startup migration uses this to decide
+        whether a flush is needed). The orchestrator uses the async variant, which
+        keeps the fsync'd writes off the state lock."""
+        if exp["status"] not in TERMINAL:
+            return False
+        with self.lock:
+            prep = self._prepare_terminal_offload(exp)
+        changed = prep["events_payload"] is not None or prep["candidates_payload"] is not None
+        if changed and self.state_file is not None:
+            try:
+                self._write_offload_files(prep, self.state_file)
+            except OSError as exc:
+                logger.warning("sidecar write failed for %s: %s", exp.get("id"), exc)
+                return False
+            with self.lock:
+                self._complete_terminal_offload(exp, prep)
+        else:
+            # Nothing to write: still apply flags for already-offloaded content
+            # (idempotent no-op when everything is settled).
+            with self.lock:
+                self._complete_terminal_offload(exp, prep)
+        return changed
 
     async def _run_candidate(
         self,
