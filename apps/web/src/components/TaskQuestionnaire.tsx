@@ -70,6 +70,12 @@ export function TaskQuestionnaire({
     onAnswer(index, options.filter((entry) => next.includes(entry)).concat(selected.filter((entry) => !options.includes(entry))));
   }
 
+  // Seçeneğin kendisine tıklama: yalnızca o seçenek kabul edilir ve sonraki soruya otomatik geçilir.
+  function chooseSingle(option: string) {
+    onAnswer(index, [option]);
+    if (!isLast) setIndex(index + 1);
+  }
+
   return (
     <div style={{ display: "grid", gap: 16 }}>
       <fieldset className="arena-card arena-card-pad" disabled={disabled}>
@@ -84,9 +90,15 @@ export function TaskQuestionnaire({
                   name={`${groupId}-${index}`}
                   checked={isSelected}
                   disabled={disabled}
-                  onChange={() => toggle(option)}
+                  onChange={() => (multi ? toggle(option) : chooseSingle(option))}
                 />
-                <span>{option}</span>
+                {/* Seçeneğin metnine tıklama: tek cevap + otomatik sonraki soru.
+                    preventDefault, label'in input'u tetiklemesini engeller (kutucuk davranışından ayrışır). */}
+                <span onClick={(event) => {
+                  if (disabled) return;
+                  event.preventDefault();
+                  chooseSingle(option);
+                }}>{option}</span>
                 {multi && isSelected && <em>seçili</em>}
               </label>
             );
@@ -119,7 +131,9 @@ export function TaskQuestionnaire({
           )}
         </div>
         <p className="task-block-help" role="status">
-          {multi ? "Birden fazla seçenek seçebilirsin." : "Bir seçenek seç; tekrar basarsan seçim temizlenir."}
+          {multi
+            ? "Birden fazla seçenek için kutucuğa tıkla. Seçeneğin kendine tıklarsan yalnızca o seçilir ve sonraki soruya geçilir."
+            : "Bir seçenek seçtiğin an sonraki soruya otomatik geçilir."}
           {" "}Seçim anında kaydedilir.
         </p>
       </fieldset>

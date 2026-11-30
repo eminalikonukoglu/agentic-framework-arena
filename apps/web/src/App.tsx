@@ -170,14 +170,6 @@ export default function App() {
             </nav>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
-              <span
-                className="arena-pill"
-                style={{ background: "var(--accent-green-soft)", color: THEME.green, borderColor: "var(--accent-green-line)" }}
-              >
-                <span style={{ width: 6, height: 6, borderRadius: "50%", backgroundColor: THEME.green }} />
-                {t("Dual-Gate Uyumluluğu Aktif")}
-              </span>
-
               <button
                 type="button"
                 className="arena-icon-btn"

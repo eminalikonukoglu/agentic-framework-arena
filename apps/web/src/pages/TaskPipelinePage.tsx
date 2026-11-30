@@ -101,20 +101,26 @@ export function TaskPipelinePage() {
 
   function restoreSnapshot(entry: HistoryEntry) {
     const s = entry.snapshot;
-    setStep(s.step as Step);
-    setObjective(s.objective);
-    setFlow(s.flow);
-    setScopeQuestions(s.scopeQuestions);
-    setClarification(s.clarification);
-    setBenchmarkQuestions(s.benchmarkQuestions);
-    setBenchmark(s.benchmark);
-    setScopeInstruction(s.scopeInstruction);
-    setBenchmarkInstruction(s.benchmarkInstruction);
-    setSelectedFw(s.selectedFw);
-    setDemoLoaded(s.demoLoaded);
-    setScopeContext(s.scopeContext);
-    setBenchmarkContext(s.benchmarkContext);
-    setBuiltInNotice(s.builtInNotice);
+    // Eski sürümle kaydedilmiş/eksik alanlı taslaklar sayfayı çökertmesin: hepsi varsayılanla normalize edilir.
+    const stepKeys = TASK_STEPS.map(({ key }) => key);
+    setStep(stepKeys.includes(s.step as Step) ? (s.step as Step) : "prompt");
+    setObjective(s.objective ?? "");
+    setFlow(Array.isArray(s.flow?.blocks) ? s.flow : { blocks: [], edges: [] });
+    setScopeQuestions(Array.isArray(s.scopeQuestions) ? s.scopeQuestions : []);
+    setClarification(Array.isArray(s.clarification) ? s.clarification : []);
+    setBenchmarkQuestions(Array.isArray(s.benchmarkQuestions) ? s.benchmarkQuestions : []);
+    setBenchmark(Array.isArray(s.benchmark) ? s.benchmark : []);
+    setScopeInstruction(s.scopeInstruction ?? "");
+    setBenchmarkInstruction(s.benchmarkInstruction ?? "");
+    setSelectedFw(s.selectedFw ?? FRAMEWORKS_DATA[0]?.name ?? "");
+    setDemoLoaded(Boolean(s.demoLoaded));
+    setScopeContext(s.scopeContext ?? "");
+    setBenchmarkContext(s.benchmarkContext ?? "");
+    setBuiltInNotice(Boolean(s.builtInNotice));
+    // Aynı taslağın restore sonrası yeniden geçmişe eklenmesini engelle
+    historyKey.current = s.scopeQuestions.length ? JSON.stringify(s.scopeQuestions) : "";
+    setNotice(t("Taslak yüklendi — kaldığın yerden devam edebilirsin."));
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function resetTask() {
@@ -379,8 +385,12 @@ export function TaskPipelinePage() {
       <GenerationProgress visible={generating} note={t("Gerçek model çağrısı yapılıyor; büyük görevlerde 1-2 dakika sürebilir. Bu adım tamamlanmadan sonraki adım açılmaz — sayfayı kapatırsan bile kayıt tutulur.")} />
 
       {history.length > 0 && (
-        <details className="arena-card arena-card-pad" open>
-          <summary>{t("Geçmiş taslaklar")} ({history.length}) — {t("kaldığın yerden devam et")}</summary>
+        <details
+          className="arena-card arena-card-pad"
+          open
+          style={{ backgroundColor: "rgba(220, 53, 69, 0.08)", borderColor: "rgba(220, 53, 69, 0.45)" }}
+        >
+          <summary style={{ color: "#b3261e" }}>{t("Geçmiş taslaklar")} ({history.length}) — {t("kaldığın yerden devam et")}</summary>
           <ul style={{ display: "grid", gap: 8, margin: "12px 0 0", padding: 0, listStyle: "none" }}>
             {history.map((entry) => (
               <li key={entry.ts} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "8px 10px", border: "1px solid var(--accent-cyan-line)", borderRadius: 8 }}>

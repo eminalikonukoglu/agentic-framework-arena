@@ -437,6 +437,7 @@ export function ExecutionArenaPage() {
         </section>
       </div>
 
+      {logOpen && (
       <Modal wide title={`${t("Detaylı Log")} — ${expId}`} onClose={() => setLogOpen(false)}>
         <p style={{ color: THEME.muted, fontSize: 12, marginTop: 0 }}>
           {t("Deney ID:")} <code className="arena-mono">{expId}</code>
@@ -459,6 +460,7 @@ export function ExecutionArenaPage() {
           ))}
         </div>
       </Modal>
+      )}
     </div>
   );
 }
