@@ -391,9 +391,9 @@ export function TaskPipelinePage() {
         <details
           className="arena-card arena-card-pad"
           open
-          style={{ backgroundColor: "rgba(220, 53, 69, 0.08)", borderColor: "rgba(220, 53, 69, 0.45)" }}
+          style={{ backgroundColor: "var(--panel-alt, rgba(127, 127, 127, 0.05))", borderColor: "var(--border)" }}
         >
-          <summary style={{ color: "#b3261e" }}>{t("Geçmiş taslaklar")} ({history.length}) — {t("kaldığın yerden devam et")}</summary>
+          <summary style={{ color: "var(--text-primary, #1f2328)", fontWeight: 600 }}>{t("Geçmiş taslaklar")} ({history.length}) — {t("kaldığın yerden devam et")}</summary>
           <ul style={{ display: "grid", gap: 8, margin: "12px 0 0", padding: 0, listStyle: "none" }}>
             {history.map((entry) => (
               <li key={entry.ts} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "8px 10px", border: "1px solid var(--accent-cyan-line)", borderRadius: 8 }}>
