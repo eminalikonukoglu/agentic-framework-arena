@@ -205,6 +205,8 @@ export interface SystemStatus {
   fixture: Fixture;
   design_model_configured: boolean;
   experiments: number;
+  /** Backend'in doğruladığı ve kilitlediği gerçek model kimliği (F-06). */
+  model_id?: string;
 }
 
 // ---- Framework naming (UI display name <-> backend id) ----

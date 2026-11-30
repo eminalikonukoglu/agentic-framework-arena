@@ -14,12 +14,21 @@ export interface RepoInfo {
   pushedAt?: string;
   /** live = GitHub API'den çekildi, cache = daha önce çekilmiş, fallback = statik yaklaşık değer */
   source: StarSource;
-  /** Verinin alındığı zaman (ms). fallback için 0. */
+  /** Verinin alındığı zaman (ms). Canlı/fallback(-negatif önbellek) kayıtlarda zaman damgası; başlangıç yer tutucusunda 0. */
   fetchedAt: number;
 }
 
 const STORAGE_KEY = "arena-gh-repos";
 const TTL_MS = 6 * 60 * 60 * 1000; // 6 saat
+/** Negatif önbellek (403/429 vb. hata kaydı) için kısa TTL: 10 dakika. */
+const NEG_TTL_MS = 10 * 60 * 1000;
+
+/** Önbellek kaydı hâlâ taze mi? fallback (negatif) kayıtlar daha kısa süre geçerlidir. */
+function isFresh(cached: RepoInfo | undefined): boolean {
+  if (!cached) return false;
+  const ttl = cached.source === "fallback" ? NEG_TTL_MS : TTL_MS;
+  return Date.now() - cached.fetchedAt < ttl;
+}
 
 function readCache(): Record<string, RepoInfo> {
   try {
@@ -35,8 +44,9 @@ function initialData(): Record<string, RepoInfo | undefined> {
   const out: Record<string, RepoInfo | undefined> = {};
   for (const [name, info] of Object.entries(FRAMEWORK_REPOS)) {
     const cached = cache[name];
-    if (cached && Date.now() - cached.fetchedAt < TTL_MS) {
-      out[name] = { ...cached, source: "cache" };
+    if (isFresh(cached)) {
+      // Negatif (fallback) kayıt "cache" etiketi taşımaz: statik değer olduğu gibi gösterilir.
+      out[name] = { ...cached!, source: cached!.source === "fallback" ? "fallback" : "cache" };
     } else {
       out[name] = { repo: info.repo, stars: info.fallbackStars, source: "fallback", fetchedAt: 0 };
     }
@@ -47,8 +57,9 @@ function initialData(): Record<string, RepoInfo | undefined> {
 /**
  * Framework Matrisi için GitHub yıldız/fork/issue verilerini canlı çeker.
  * api.github.com unauthenticated istekleri saatte 60 istekle sınırlıdır;
- * başarılar localStorage'da 6 saat önbelleklenir, hata durumunda statik
- * yaklaşık değerler (fallbackStars) gösterilir.
+ * başarılar localStorage'da 6 saat önbelleklenir, 403/429 gibi hatalar
+ * ise 10 dakikalık negatif önbelleğe yazılır (bu sürede yeniden istek atılmaz)
+ * ve statik yaklaşık değerler (fallbackStars) gösterilir.
  */
 export function useGitHubStars(): Record<string, RepoInfo | undefined> {
   const [data, setData] = useState<Record<string, RepoInfo | undefined>>(initialData);
@@ -65,8 +76,8 @@ export function useGitHubStars(): Record<string, RepoInfo | undefined> {
         names.map(async (name) => {
           const info = FRAMEWORK_REPOS[name]!;
           const cached = cache[name];
-          if (cached && Date.now() - cached.fetchedAt < TTL_MS) {
-            results[name] = { ...cached, source: "cache" };
+          if (isFresh(cached)) {
+            results[name] = { ...cached!, source: cached!.source === "fallback" ? "fallback" : "cache" };
             return;
           }
           try {
@@ -96,12 +107,13 @@ export function useGitHubStars(): Record<string, RepoInfo | undefined> {
               fetchedAt: Date.now(),
             };
           } catch {
-            // API erişilemez (rate limit / çevrimdışı): statik yaklaşık değer
+            // API erişilemez (403/429 rate limit / çevrimdışı): statik yaklaşık değer.
+            // Negatif kayıt zaman damgasıyla önbelleğe yazılır; 10 dakika boyunca yeniden istek atılmaz.
             results[name] = {
               repo: info.repo,
               stars: info.fallbackStars,
               source: "fallback",
-              fetchedAt: cached?.fetchedAt ?? 0,
+              fetchedAt: Date.now(),
             };
           }
         })
@@ -110,10 +122,11 @@ export function useGitHubStars(): Record<string, RepoInfo | undefined> {
       if (cancelled) return;
       setData(results);
 
-      // Yalnızca başarılı (canlı) sonuçları önbelleğe yaz
+      // Başarılı (canlı) sonuçlar 6 saatlik, hatalı (negatif) sonuçlar 10 dakikalık
+      // tazelikle önbelleğe yazılır: negatif kayıt TTL'i isFresh içinde uygulanır.
       const toSave: Record<string, RepoInfo> = {};
       for (const [k, v] of Object.entries(results)) {
-        if (v.source === "live") toSave[k] = v;
+        if (v.source === "live" || (v.source === "fallback" && v.fetchedAt > 0)) toSave[k] = v;
       }
       if (Object.keys(toSave).length > 0) {
         try {

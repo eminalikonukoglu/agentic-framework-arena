@@ -1,5 +1,6 @@
 """Recommendation and Ranking Engine (F4.7, ADR-007, GP §12)."""
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -31,6 +32,14 @@ class RankingEngine:
         # ZeroDivisionError -> raw 500; negative weights silently distorted scores;
         # unknown keys inflated the denominator while never contributing to scores.
         w = {key: float(w[key]) for key in ("quality", "speed", "token", "reliability") if key in w}
+        # F-13: NaN/Infinity slips through every comparison (`nan < 0` is False) and
+        # used to poison every score down to nulls while still declaring a winner.
+        if any(not math.isfinite(v) for v in w.values()):
+            raise ArenaError(
+                code="RANKING_WEIGHTS_INVALID",
+                message="Ağırlıklar sonlu (finite) sayılar olmalı; NaN/Infinity geçersiz.",
+                details={"weights": weights},
+            )
         if any(v < 0 for v in w.values()):
             raise ArenaError(
                 code="RANKING_WEIGHTS_INVALID",

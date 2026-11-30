@@ -4,15 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import re
 import threading
+import time
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from arena_api import runner
-from arena_kernel.errors import IllegalStateTransitionError, ResourceNotFoundError
+from arena_kernel.errors import ArenaError, IllegalStateTransitionError, ResourceNotFoundError
 from arena_kernel.ids import generate_id
+
+logger = logging.getLogger("arena.api.persistence")
 
 MAX_EVENTS = 5000
 MAX_REPETITIONS = 10
@@ -30,12 +36,31 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+_WIN_PATH_RE = re.compile(r"[A-Za-z]:\\(?:[^\\:\s\"']+\\)*[^\\:\s\"']*")
+
+
+def _mask_paths(text: str) -> str:
+    """Strip local filesystem paths from error text before it reaches clients/logs."""
+    return _WIN_PATH_RE.sub("<path>", text)
+
+
 class ArenaState:
     """In-memory stores guarded by a lock and persisted to a JSON file."""
 
     def __init__(self, state_file: Path | None) -> None:
         self.lock = threading.RLock()
         self.state_file = state_file
+        # --- debounced background persistence (Faz 1.1, rev-2 plan) ---
+        # save() never touches the disk and never raises; a single sweeper task
+        # (created on the event loop, where all mutations happen) serializes the
+        # state under the lock and hands the payload to a worker thread for the
+        # actual file I/O (unique tmp + fsync + retried os.replace).
+        self._dirty = threading.Event()
+        self._write_pending = False
+        self._sweeper_task: asyncio.Task[None] | None = None
+        self.persist_healthy = True
+        self.last_persist_error: str | None = None
+        self.last_persist_at: str | None = None
         self.projects: dict[str, dict[str, Any]] = {}
         self.specs: dict[str, dict[str, Any]] = {}
         self.experiments: dict[str, dict[str, Any]] = {}
@@ -67,25 +92,102 @@ class ArenaState:
                     cand = self.candidates.get(cid)
                     if cand and cand["status"] in {"queued", "running"}:
                         cand["status"] = "failed"
+            elif exp.get("events"):
+                # Faz 1.3: migrate legacy in-state event logs of terminal
+                # experiments to their per-experiment file so the main state
+                # stops growing monotonically.
+                try:
+                    self._offload_terminal_events(exp)
+                except OSError as exc:  # never let migration break startup
+                    logger.warning("event offload failed for %s: %s", exp.get("id"), exc)
 
     def save(self) -> None:
+        """Schedule a debounced background persist. Never raises, never blocks on I/O.
+
+        Called from async handlers (event-loop thread) → a sweeper task serializes
+        state under the lock and offloads the disk write to a worker thread.
+        Called from sync contexts (tests, shutdown) → synchronous hardened write.
+        """
+        if not self.state_file:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.flush_now()
+            return
+        self._dirty.set()
+        if self._sweeper_task is None or self._sweeper_task.done():
+            self._sweeper_task = loop.create_task(self._persist_sweeper())
+
+    async def _persist_sweeper(self) -> None:
+        """Single loop-side sweeper: dump (under lock, mutation-safe) then write off-loop."""
+        while True:
+            if not self._dirty.is_set():
+                await asyncio.sleep(0.1)
+                continue
+            if self._write_pending:  # a payload is already queued; keep the dirty flag
+                await asyncio.sleep(0.05)
+                continue
+            self._dirty.clear()
+            with self.lock:  # dumps on the loop thread: no cross-thread dict iteration
+                payload = self._serialize()
+            self._write_pending = True
+            try:
+                await asyncio.to_thread(self._write_payload, payload)
+            finally:
+                self._write_pending = False
+
+    def _serialize(self) -> str:
+        return json.dumps(
+            {
+                "projects": self.projects,
+                "specs": self.specs,
+                "experiments": self.experiments,
+                "candidates": self.candidates,
+                "exports": self.exports,
+            },
+            ensure_ascii=False,
+        )
+
+    def _write_payload(self, payload: str) -> None:
+        """Disk I/O for one payload: unique tmp → fsync → os.replace, 5 retries. Never raises."""
+        target = self.state_file
+        if target is None:
+            return
+        tmp = target.with_name(f"arena_state.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        last_exc: OSError | None = None
+        for attempt in range(5):
+            try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                os.replace(tmp, target)
+                self.persist_healthy = True
+                self.last_persist_error = None
+                self.last_persist_at = now_iso()
+                return
+            except OSError as exc:
+                last_exc = exc
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                time.sleep(min(0.8, 0.05 * (2**attempt)))  # 50→800 ms backoff (thread-side)
+        # All retries failed: keep the dirty flag so the sweeper retries later.
+        self.persist_healthy = False
+        self.last_persist_error = f"{type(last_exc).__name__}: {last_exc}"
+        logger.error("state persist failed after 5 attempts: %s", self.last_persist_error)
+        self._dirty.set()
+
+    def flush_now(self) -> None:
+        """Synchronous hardened persist (tests, shutdown). Never raises."""
         if not self.state_file:
             return
         with self.lock:
-            payload = json.dumps(
-                {
-                    "projects": self.projects,
-                    "specs": self.specs,
-                    "experiments": self.experiments,
-                    "candidates": self.candidates,
-                    "exports": self.exports,
-                },
-                ensure_ascii=False,
-            )
-            self.state_file.parent.mkdir(parents=True, exist_ok=True)
-            tmp = self.state_file.with_suffix(".tmp")
-            tmp.write_text(payload, encoding="utf-8")
-            os.replace(tmp, self.state_file)
+            payload = self._serialize()
+        self._write_payload(payload)
 
     # ------------------------------------------------------------------ lookups
     def experiment(self, exp_id: str) -> dict[str, Any]:
@@ -144,7 +246,9 @@ class ArenaState:
 
     def summary(self, exp: dict[str, Any]) -> dict[str, Any]:
         cands = [self.candidates[c] for c in exp["candidates"] if c in self.candidates]
-        done = [c for c in cands if c["status"] in {"completed", "failed", "cancelled"}]
+        completed = [c for c in cands if c["status"] == "completed"]
+        failed = [c for c in cands if c["status"] == "failed"]
+        cancelled = [c for c in cands if c["status"] == "cancelled"]
         return {
             "id": exp["id"],
             "spec_id": exp["spec_id"],
@@ -154,7 +258,10 @@ class ArenaState:
             "started_at": exp.get("started_at"),
             "finished_at": exp.get("finished_at"),
             "frameworks": [c["framework_id"] for c in cands],
-            "completed_count": len(done),
+            "completed_count": len(completed),
+            "failed_count": len(failed),
+            "cancelled_count": len(cancelled),
+            "finished_count": len(completed) + len(failed) + len(cancelled),
             "total_count": len(cands),
             "model_snapshot": exp["model_snapshot"],
             "usage_totals": self.usage_totals(exp["candidates"]),
@@ -182,6 +289,18 @@ class ArenaState:
                 del events[: len(events) - MAX_EVENTS]
 
     def events_after(self, exp: dict[str, Any], after: int, limit: int = 500) -> dict[str, Any]:
+        if exp.get("events_offloaded"):
+            # Terminal experiment: event log lives in its own file now.
+            if self.state_file is None:
+                items: list[dict[str, Any]] = []
+            else:
+                path = self.state_file.parent / "events" / f"{exp['id']}.json"
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    items = [e for e in data.get("events", []) if e["seq"] > after][:limit]
+                except (OSError, ValueError):
+                    items = []
+            return {"events": json.loads(json.dumps(items, default=str)), "last_seq": exp.get("event_seq", 0)}
         with self.lock:
             items = [e for e in exp.get("events", []) if e["seq"] > after][:limit]
             return {"events": json.loads(json.dumps(items, default=str)), "last_seq": exp.get("event_seq", 0)}
@@ -191,6 +310,12 @@ class ArenaState:
         if exp["status"] not in {"created", "built"}:
             raise IllegalStateTransitionError(exp["status"], "built")
         with self.lock:
+            # Idempotent rebuild (F-14): rebuilding an already-built experiment with the
+            # exact same framework list keeps the existing candidate ids (and their
+            # measured history) instead of silently regenerating everything.
+            current = [self.candidates[c]["framework_id"] for c in exp["candidates"] if c in self.candidates]
+            if exp["status"] == "built" and current == list(frameworks):
+                return list(exp["candidates"])
             for cid in exp["candidates"]:
                 self.candidates.pop(cid, None)
             ids: list[str] = []
@@ -220,6 +345,7 @@ class ArenaState:
     def start(self, exp: dict[str, Any]) -> None:
         if exp["status"] not in RUNNABLE:
             raise IllegalStateTransitionError(exp["status"], "running")
+        previous_status = exp["status"]
         with self.lock:
             exp.update(
                 {"status": "running", "started_at": now_iso(), "finished_at": None, "error": None, "events": [], "event_seq": 0}
@@ -245,12 +371,42 @@ class ArenaState:
                 )
         self._pause[exp["id"]] = threading.Event()
         self._cancel[exp["id"]] = threading.Event()
+        # F-04: spawn the orchestrator FIRST, persist afterwards. A persist failure
+        # must never leave a "running" experiment without its orchestrator task
+        # (the old order created unrecoverable zombies). save() itself never raises
+        # anymore; the rollback below guards the exotic create_task failure path.
+        try:
+            task = asyncio.create_task(self._orchestrate(exp["id"]))
+        except Exception:
+            with self.lock:
+                exp["status"] = previous_status
+            self._pause.pop(exp["id"], None)
+            self._cancel.pop(exp["id"], None)
+            raise
+        self._tasks[exp["id"]] = task
+        task.add_done_callback(lambda t, exp_id=exp["id"]: self._on_orchestrator_done(exp_id, t))
         self.save()
-        self._tasks[exp["id"]] = asyncio.create_task(self._orchestrate(exp["id"]))
+
+    def _on_orchestrator_done(self, exp_id: str, task: asyncio.Task[None]) -> None:
+        """Safety net: log and terminalize if the orchestrator task dies unexpectedly."""
+        if task.cancelled():
+            return
+        exc = task.exception()
+        if exc is None:
+            return
+        logger.error("orchestrator crashed for %s: %r", exp_id, exc)
+        with self.lock:
+            exp = self.experiments.get(exp_id)
+            if exp and exp["status"] in ACTIVE:
+                exp["status"] = "failed"
+                exp["error"] = f"Orkestratör beklenmedik şekilde sonlandı: {type(exc).__name__}: {exc}"
+                exp["finished_at"] = now_iso()
+        self.save()
 
     def pause(self, exp: dict[str, Any]) -> None:
         with self.lock:  # check-then-act must be atomic vs. the orchestrator's final write (report 03 §1.2)
             self._heal_zombie(exp)
+            self._reject_if_cancel_pending(exp, "pause")
             if exp["status"] != "running" or exp.get("finished_at"):
                 raise IllegalStateTransitionError(exp["status"], "paused")
             self._pause[exp["id"]].set()
@@ -261,6 +417,7 @@ class ArenaState:
     def resume(self, exp: dict[str, Any]) -> None:
         with self.lock:
             self._heal_zombie(exp)
+            self._reject_if_cancel_pending(exp, "resume")
             if exp["status"] != "paused" or exp.get("finished_at"):
                 raise IllegalStateTransitionError(exp["status"], "running")
             self._pause[exp["id"]].clear()
@@ -278,16 +435,35 @@ class ArenaState:
             self.add_event(exp, None, "experiment.cancel_requested", {})
         self.save()
 
-    def _heal_zombie(self, exp: dict[str, Any]) -> None:
-        """Repair the unrecoverable 'finished_at set + paused/running' race state.
+    def _reject_if_cancel_pending(self, exp: dict[str, Any], action: str) -> None:
+        """F-08/F-37: a pending cancel wins over pause/resume — refuse them explicitly."""
+        ev = self._cancel.get(exp["id"])
+        if ev is not None and ev.is_set():
+            raise ArenaError(
+                code="CANCEL_PENDING",
+                message=f"İptal talebi beklemede; '{action}' yapılamaz. Deney kısa sürede terminal duruma geçecek.",
+                retryable=False,
+                details={"experiment_id": exp["id"], "requested_action": action},
+            )
 
-        If the orchestrator already wrote a terminal timestamp while an endpoint
-        wrote ``paused`` without the lock, the experiment used to be stuck: both
-        resume and run refused the transition. Derive the honest status back from
-        the terminal marker (report 03 §1.2).
+    def _heal_zombie(self, exp: dict[str, Any]) -> None:
+        """Repair unrecoverable states before any transition is evaluated.
+
+        1. finished_at set while status is still active (the legacy race).
+        2. status active but no orchestrator task alive (F-04 zombie: save crashed
+           between the status write and task creation, or the task died). Without
+           this, cancel was the only verb that healed the first kind and *nothing*
+           healed the second — the experiment was stuck forever.
         """
         if exp.get("finished_at") and exp["status"] in ACTIVE:
             exp["status"] = "failed" if exp.get("error") else "completed"
+            return
+        if exp["status"] in ACTIVE:
+            task = self._tasks.get(exp["id"])
+            if task is None or task.done():
+                exp["status"] = "failed"
+                exp["error"] = exp.get("error") or "Orkestratör görevi bulunamadı; deney kurtarılamaz durumdaydı."
+                exp["finished_at"] = now_iso()
 
     # ------------------------------------------------------------------ orchestrator
     async def _orchestrate(self, exp_id: str) -> None:
@@ -319,7 +495,7 @@ class ArenaState:
         except Exception as exc:
             with self.lock:
                 exp["status"] = "failed"
-                exp["error"] = f"{type(exc).__name__}: {exc}"
+                exp["error"] = _mask_paths(f"{type(exc).__name__}: {exc}")
                 exp["finished_at"] = now_iso()
                 for cid in exp["candidates"]:
                     cand = self.candidates[cid]
@@ -327,7 +503,32 @@ class ArenaState:
                         cand["status"] = "failed"
             self.add_event(exp, None, "experiment.failed", {"error": exp["error"]})
         finally:
+            with self.lock:
+                # Faz 1.3: terminal experiments drop their (bounded) event log into a
+                # dedicated file so the main state file stops growing monotonically.
+                try:
+                    self._offload_terminal_events(exp)
+                except OSError as exc:
+                    logger.warning("event offload failed for %s: %s", exp_id, exc)
             self.save()
+
+    def _offload_terminal_events(self, exp: dict[str, Any]) -> None:
+        """Move a terminal experiment's event log to data/events/{exp_id}.json (once)."""
+        if not self.state_file or exp.get("events_offloaded") or not exp.get("events"):
+            return
+        events_dir = self.state_file.parent / "events"
+        events_dir.mkdir(parents=True, exist_ok=True)
+        path = events_dir / f"{exp['id']}.json"
+        if not path.exists():
+            payload = {"experiment_id": exp["id"], "last_seq": exp.get("event_seq", 0), "events": exp["events"]}
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, ensure_ascii=False))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        exp["events_offloaded"] = True
+        exp["events"] = []
 
     async def _run_candidate(
         self,

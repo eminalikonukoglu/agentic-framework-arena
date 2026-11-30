@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import math
 import os
 import zipfile
 from pathlib import Path
@@ -9,9 +10,10 @@ from typing import Any, Literal
 
 import yaml
 from fastapi import FastAPI, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, field_validator
 
 from arena_api import runner
 from arena_api.experiments import (
@@ -22,6 +24,8 @@ from arena_api.experiments import (
 )
 from arena_api.task_design import router as task_design_router
 from arena_artifact_exporter.domain.exporter import ArtifactExporter
+from arena_gateway.runtime import get_gateway
+from arena_gateway.domain.policy import PolicyEngine
 from arena_kernel.errors import (
     ArenaError,
     IllegalStateTransitionError,
@@ -37,9 +41,13 @@ from arena_recommendation.domain.ranking import CandidateBenchmarkData, RankingE
 logger = get_logger("arena.api")
 
 ROOT = runner.ROOT
+MAX_BODY_BYTES = 256 * 1024  # F-15: hard cap for request bodies (specs carry task_data)
+WEIGHT_KEYS = ("quality", "speed", "token", "reliability")
+# UI-accepted sentinels that mean "use the platform's single locked model" (F-06).
+MODEL_SENTINELS = {"", "selected-model", "selected-model-v1"}
 EXPORT_FORMATS = {
     "zip": ("README.md", "Dockerfile", "pyproject.toml", "main.py", ".env.example"),
-    "docker": ("README.md", "Dockerfile", "pyproject.toml", "main.py", ".env.example"),
+    "docker": ("README.md", "Dockerfile", "docker-compose.yml", ".dockerignore", "pyproject.toml", "main.py", ".env.example"),
     "poetry": ("README.md", "pyproject.toml", "main.py", ".env.example"),
 }
 
@@ -71,6 +79,23 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
+    async def payload_guard_middleware(request: Request, call_next: Any) -> Response:
+        """F-15: refuse oversized request bodies with a clean 413 envelope."""
+        raw_len = request.headers.get("content-length", "")
+        if raw_len.isdigit() and int(raw_len) > MAX_BODY_BYTES:
+            return JSONResponse(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                content={
+                    "code": "PAYLOAD_TOO_LARGE",
+                    "message": f"İstek gövdesi {MAX_BODY_BYTES // 1024} KB sınırını aşıyor.",
+                    "detail": f"İstek gövdesi {MAX_BODY_BYTES // 1024} KB sınırını aşıyor.",
+                    "correlation_id": request.headers.get("X-Correlation-ID", "unknown"),
+                    "retryable": False,
+                },
+            )
+        return await call_next(request)
+
+    @app.middleware("http")
     async def correlation_id_middleware(request: Request, call_next: Any) -> Response:
         corr_id = request.headers.get("X-Correlation-ID") or generate_id("req")
         request.state.correlation_id = corr_id
@@ -78,9 +103,22 @@ def create_app() -> FastAPI:
         response.headers["X-Correlation-ID"] = corr_id
         return response
 
+    def _error_envelope(request: Request, exc: ArenaError, status_code: int) -> JSONResponse:
+        corr_id = getattr(request.state, "correlation_id", "unknown")
+        return JSONResponse(
+            status_code=status_code,
+            content={
+                "code": exc.code,
+                "message": exc.message,
+                "detail": exc.message,
+                "details": exc.details,
+                "correlation_id": corr_id,
+                "retryable": exc.retryable,
+            },
+        )
+
     @app.exception_handler(ArenaError)
     async def arena_error_handler(request: Request, exc: ArenaError) -> JSONResponse:
-        corr_id = getattr(request.state, "correlation_id", "unknown")
         status_code = status.HTTP_400_BAD_REQUEST
         if isinstance(exc, ResourceNotFoundError):
             status_code = status.HTTP_404_NOT_FOUND
@@ -88,16 +126,64 @@ def create_app() -> FastAPI:
             status_code = status.HTTP_403_FORBIDDEN
         elif isinstance(exc, (IllegalStateTransitionError, SpecNotApprovedError)):
             status_code = status.HTTP_409_CONFLICT
+        elif exc.code == "CANCEL_PENDING":  # Faz 3.7: cancel wins over pause/resume
+            status_code = status.HTTP_409_CONFLICT
+        return _error_envelope(request, exc, status_code)
 
-        error_body = {
-            "code": exc.code,
-            "message": exc.message,
-            "detail": exc.message,
-            "details": exc.details,
-            "correlation_id": corr_id,
-            "retryable": exc.retryable,
-        }
-        return JSONResponse(status_code=status_code, content=error_body)
+    @app.exception_handler(RequestValidationError)
+    async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """Uniform Turkish envelope for 422s (field limits, bad weights, ...)."""
+        corr_id = getattr(request.state, "correlation_id", "unknown")
+        first = exc.errors()[0] if exc.errors() else {}
+        loc = ".".join(str(p) for p in first.get("loc", []) if p != "body")
+        msg = first.get("msg", "geçersiz istek")
+        message = f"Doğrulama hatası{f' ({loc})' if loc else ''}: {msg}"
+
+        def _sanitize(value: Any) -> Any:
+            # starlette's JSONResponse forbids NaN/Infinity and non-primitives (pydantic
+            # embeds raw ValueError objects in `ctx`), so everything must be flattened.
+            if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
+                return value
+            if isinstance(value, float):
+                if math.isfinite(value):
+                    return value
+                return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
+            if isinstance(value, dict):
+                return {str(key): _sanitize(item) for key, item in value.items()}
+            if isinstance(value, (list, tuple)):
+                return [_sanitize(item) for item in value]
+            return str(value)  # ValueError and friends → readable text
+
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            content={
+                "code": "VALIDATION_ERROR",
+                "message": message,
+                "detail": message,
+                "details": {"errors": _sanitize(exc.errors()[:5])},
+                "correlation_id": corr_id,
+                "retryable": False,
+            },
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_error_handler(request: Request, exc: Exception) -> JSONResponse:
+        """RC-5/F-03a: no bare-text 500s — every unhandled error gets the envelope,
+        a correlation id and a server-side traceback log."""
+        corr_id = getattr(request.state, "correlation_id", "unknown")
+        logger.exception("unhandled error on %s %s [corr=%s]", request.method, request.url.path, corr_id)
+        message = f"Beklenmeyen sunucu hatası: {type(exc).__name__}"
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={
+                "code": "INTERNAL_ERROR",
+                "message": message,
+                "detail": message,
+                "details": {},
+                "correlation_id": corr_id,
+                "retryable": False,
+            },
+        )
 
     # Health & Readiness
     @app.get("/healthz")
@@ -105,17 +191,49 @@ def create_app() -> FastAPI:
         return {"status": "healthy"}
 
     @app.get("/readyz")
-    async def readyz() -> dict[str, str]:
-        return {"status": "ready"}
+    async def readyz() -> Response:
+        """Real readiness: persistence health + benchmark fixture integrity (Faz 2.2)."""
+        fixture = runner.fixture_state()
+        persist_ok = bool(state.persist_healthy)
+        fixture_ok = bool(fixture.get("integrity_verified"))
+        healthy = persist_ok and fixture_ok
+        return JSONResponse(
+            status_code=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={
+                "status": "ready" if healthy else "degraded",
+                "persist_healthy": persist_ok,
+                "fixture_verified": fixture_ok,
+                "last_persist_error": state.last_persist_error,
+            },
+        )
 
     state = ArenaState(_state_file())
+    app.state.arena_state = state  # tests access the live state via app.state
     ranking_engine = RankingEngine()
     exporter = ArtifactExporter()
+
+    @app.on_event("shutdown")
+    async def _flush_state_on_shutdown() -> None:
+        # Faz 1.1: make sure the final state lands on disk before the process exits.
+        state.flush_now()
+
+    # Single-model lock (F-06): the platform's one configured model is authoritative.
+    gateway = get_gateway()
+    locked_model_id = getattr(gateway, "model_id", "") or "mock-agent-model"
+    policy_engine = PolicyEngine(locked_model_id=locked_model_id, locked_connection_ref="stdio-worker")
 
     # DTOs
     class CreateProjectRequest(BaseModel):
         name: str = Field(min_length=1, max_length=200)
         owner: str | None = None
+
+        @field_validator("name")
+        @classmethod
+        def _name_not_blank(cls, v: str) -> str:
+            stripped = v.strip()
+            if not stripped:  # F-27: whitespace-only names are rejected
+                raise ValueError("Proje adı boş olamaz (yalnızca boşluk geçersiz).")
+            return stripped
 
     class CreateSpecRequest(BaseModel):
         task_data: dict[str, Any]
@@ -125,8 +243,31 @@ def create_app() -> FastAPI:
         model_snapshot: str = "selected-model-v1"
 
     class RankingRequest(BaseModel):
-        weights: dict[str, float] | None = None
-        min_quality: float = Field(default=0.0, ge=0.0, le=100.0)
+        weights: dict[str, StrictInt | StrictFloat] | None = None
+        min_quality: float = Field(default=0.0, ge=0.0, le=100.0, allow_inf_nan=False)
+
+        @field_validator("weights")
+        @classmethod
+        def _weights_valid(cls, v: dict[str, float] | None) -> dict[str, float] | None:
+            # F-13/F-22/F-30: known keys only, numeric, finite, non-negative.
+            if v is None:
+                return None
+            if not isinstance(v, dict):
+                raise ValueError("weights bir nesne olmalı.")
+            unknown = sorted(set(v) - set(WEIGHT_KEYS))
+            if unknown:
+                raise ValueError(f"Geçersiz ağırlık anahtar(lar)ı: {', '.join(unknown)}. Geçerli anahtarlar: {', '.join(WEIGHT_KEYS)}")
+            cleaned: dict[str, float] = {}
+            for key, value in v.items():
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
+                    raise ValueError(f"weights['{key}'] sayısal olmalı.")
+                number = float(value)
+                if not math.isfinite(number):
+                    raise ValueError(f"weights['{key}'] sonlu (finite) bir sayı olmalı; NaN/Infinity geçersiz.")
+                if number < 0:
+                    raise ValueError(f"weights['{key}'] negatif olamaz.")
+                cleaned[key] = number
+            return cleaned
 
     # System status
     @app.get("/v1/system/status")
@@ -142,6 +283,12 @@ def create_app() -> FastAPI:
             "experiments": len(state.experiments),
             "executor": "native-worker-skeleton",
             "token_usage": usage_totals,
+            # F-06: the REAL model id every pipeline runs on (UI reads this, not model_snapshot).
+            "model_id": locked_model_id,
+            # Faz 1.1 observability: persistence layer health, surfaced to /readyz too.
+            "persist_healthy": bool(state.persist_healthy),
+            "last_persist_error": state.last_persist_error,
+            "last_persist_at": state.last_persist_at,
         }
 
     # Projects & Specs
@@ -167,6 +314,7 @@ def create_app() -> FastAPI:
     async def create_spec(project_id: str, req: CreateSpecRequest) -> dict[str, Any]:
         if project_id not in state.projects:
             raise ResourceNotFoundError("Project", project_id)
+        _validate_task_data(req.task_data)  # F-05/F-15: validate at spec time, not at run time
         spec_id = generate_id("spc")
         spec = {
             "id": spec_id,
@@ -259,6 +407,48 @@ def create_app() -> FastAPI:
         }
 
     # Experiments Lifecycle
+    # Projects & Specs
+    def _validate_task_data(task_data: Any) -> None:
+        """F-05/F-15: light structural validation so malformed task_data becomes a
+        clean 400 at spec time instead of a bare 500 deep inside run paths."""
+        if not isinstance(task_data, dict):
+            raise ArenaError(
+                code="TASK_DATA_INVALID",
+                message="task_data bir JSON nesnesi olmalı.",
+                details={"field": "task_data"},
+            )
+        objective = task_data.get("objective")
+        if objective is not None and (not isinstance(objective, str) or len(objective) > 8000):
+            raise ArenaError(
+                code="TASK_DATA_INVALID",
+                message="objective en fazla 8000 karakter olmalı.",
+                details={"field": "objective", "max_length": 8000},
+            )
+        if "repetitions" in task_data:
+            raw = task_data["repetitions"]
+            if isinstance(raw, bool) or not isinstance(raw, int) or not (1 <= raw <= MAX_REPETITIONS):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message=f"repetitions 1-{MAX_REPETITIONS} aralığında bir tamsayı olmalı.",
+                    details={"field": "repetitions", "received": raw},
+                )
+        if "threshold" in task_data:
+            raw = task_data["threshold"]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(float(raw)) or not (0 <= float(raw) <= 100):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="threshold 0-100 aralığında sonlu (finite) bir sayı olmalı.",
+                    details={"field": "threshold", "received": raw},
+                )
+        if "frameworks" in task_data:
+            frameworks = task_data["frameworks"]
+            if not isinstance(frameworks, list) or not all(isinstance(fw, str) for fw in frameworks):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="frameworks bir metin listesi olmalı.",
+                    details={"field": "frameworks"},
+                )
+
     @app.post("/v1/experiments", status_code=status.HTTP_201_CREATED)
     async def create_experiment(req: CreateExperimentRequest) -> dict[str, Any]:
         spec = state.specs.get(req.spec_id)
@@ -267,10 +457,33 @@ def create_app() -> FastAPI:
         if spec["status"] != "approved":
             raise SpecNotApprovedError(req.spec_id)
 
+        # F-06: enforce the single-model lock. The UI's default sentinel is accepted
+        # and normalized to the locked model; any explicit override is a 403.
+        requested_model = (req.model_snapshot or "").strip()
+        if requested_model in MODEL_SENTINELS:
+            requested_model = locked_model_id
+        policy_engine.enforce_model_lock(requested_model)
+
         task = spec["task_data"]
-        repetitions = max(1, min(MAX_REPETITIONS, int(task.get("repetitions") or 1)))
+        try:
+            repetitions = max(1, min(MAX_REPETITIONS, int(task.get("repetitions") or 1)))
+        except (TypeError, ValueError) as exc:
+            raise ArenaError(
+                code="TASK_DATA_INVALID",
+                message="repetitions tamsayı olmalı.",
+                details={"field": "repetitions", "received": task.get("repetitions")},
+            ) from exc
         raw_threshold = task.get("threshold")
-        threshold = float(raw_threshold) if raw_threshold is not None else DEFAULT_THRESHOLD
+        try:
+            threshold = float(raw_threshold) if raw_threshold is not None else DEFAULT_THRESHOLD
+            if not math.isfinite(threshold):
+                raise ValueError("threshold NaN/Infinity olamaz")
+        except (TypeError, ValueError) as exc:
+            raise ArenaError(
+                code="TASK_DATA_INVALID",
+                message="threshold sonlu bir sayı olmalı.",
+                details={"field": "threshold", "received": raw_threshold},
+            ) from exc
         if threshold > 1:
             threshold /= 100
         exp_id = generate_id("exp")
@@ -278,7 +491,8 @@ def create_app() -> FastAPI:
             "id": exp_id,
             "spec_id": req.spec_id,
             "objective": str(task.get("objective", ""))[:2000],
-            "model_snapshot": req.model_snapshot,
+            # The locked, actually-executed model — verifiable "one model" (F-06).
+            "model_snapshot": locked_model_id,
             "status": "created",
             "candidates": [],
             "repetitions": repetitions,
@@ -303,7 +517,20 @@ def create_app() -> FastAPI:
     async def build_experiment(exp_id: str) -> dict[str, Any]:
         exp = state.experiment(exp_id)
         spec_data = state.specs[exp["spec_id"]]["task_data"]
-        frameworks = spec_data.get("frameworks") or runner.DEFAULT_FRAMEWORKS
+        # F-19: "key absent" means the platform default list; an explicit empty list
+        # is a client mistake and must fail loudly instead of silently expanding to
+        # all ten frameworks.
+        raw = spec_data.get("frameworks")
+        if raw is None:
+            frameworks = list(runner.DEFAULT_FRAMEWORKS)
+        elif isinstance(raw, list) and all(isinstance(fw, str) for fw in raw):
+            frameworks = raw
+        else:
+            raise ArenaError(
+                code="UNKNOWN_FRAMEWORK",
+                message="frameworks bir metin listesi olmalı.",
+                details={"received": raw},
+            )
         unknown = [fw for fw in frameworks if fw not in runner.DEFAULT_FRAMEWORKS]
         if unknown or not frameworks:
             raise ArenaError(
@@ -378,11 +605,13 @@ def create_app() -> FastAPI:
         exp = state.experiment(exp_id)
         data: list[CandidateBenchmarkData] = []
         below_quality: list[str] = []
+        unmeasured: list[str] = []  # F-32: cancelled/failed candidates must stay visible
         for cid in exp["candidates"]:
             can = state.candidates[cid]
             m = can["metrics"]
             ev = can["evaluation"]
             if not m or not ev:
+                unmeasured.append(can["framework_id"])
                 continue  # not measured (cancelled / failed before scoring)
             if m["quality"] < req.min_quality:
                 below_quality.append(can["framework_id"])
@@ -398,16 +627,37 @@ def create_app() -> FastAPI:
                 )
             )
         result = ranking_engine.rank_candidates(data, req.weights)
-        return {**result, "min_quality": req.min_quality, "below_quality": below_quality}
+        return {**result, "min_quality": req.min_quality, "below_quality": below_quality, "unmeasured": unmeasured}
 
     # Artifact Export (GP §14.2, ADR-009)
+    def _docker_extras(candidate: dict[str, Any]) -> dict[str, str]:
+        """F-20: give the 'docker' format its own artifacts instead of duplicating zip."""
+        fw = candidate["framework_id"]
+        compose = (
+            "services:\n"
+            f"  {fw}-worker:\n"
+            f"    build: .\n"
+            f"    image: arena-export-{fw}\n"
+            "    environment:\n"
+            "      - ARENA_PROVIDER_API_KEY=${ARENA_PROVIDER_API_KEY:-}\n"
+            "      - ARENA_PROVIDER_BASE_URL=${ARENA_PROVIDER_BASE_URL:-}\n"
+            "      - ARENA_MODEL_ID=${ARENA_MODEL_ID:-}\n"
+            "    stdin_open: true\n"
+            "    tty: false\n"
+        )
+        dockerignore = ".venv/\n__pycache__/\n*.py[cod]\n.git/\ndata/\nlogs/\n*.tmp\n"
+        return {"docker-compose.yml": compose, ".dockerignore": dockerignore}
+
     def _export_files(candidate: dict[str, Any], fmt: str) -> dict[str, str]:
         files = exporter.export_project(
             framework_id=candidate["framework_id"],
             pipeline_code=runner.standalone_source(candidate["framework_id"]),
             project_name=f"arena-export-{candidate['framework_id']}",
         )
-        return {name: files[name] for name in EXPORT_FORMATS[fmt]}
+        selected = {name: files[name] for name in EXPORT_FORMATS[fmt] if name in files}
+        if fmt == "docker":
+            selected.update(_docker_extras(candidate))
+        return selected
 
     def _build_zip(files: dict[str, str]) -> bytes:
         buffer = io.BytesIO()

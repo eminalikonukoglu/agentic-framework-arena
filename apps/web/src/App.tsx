@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Routes, Route, Link, Navigate, useLocation } from "react-router-dom";
 import { THEME } from "./data/mockData";
 import { useI18n } from "./i18n";
@@ -49,10 +50,46 @@ const NAV_PHASES = [
   },
 ];
 
+/** F-26: Tanımsız yollar için 404 sayfası (catch-all route bunu kullanır). */
+function NotFound() {
+  const { t } = useI18n();
+  return (
+    <div className="arena-card arena-card-pad" style={{ textAlign: "center", padding: "48px 24px" }}>
+      <h1 style={{ fontSize: 22, fontWeight: 700, margin: "0 0 8px" }}>404 · {t("Sayfa bulunamadı")}</h1>
+      <p style={{ color: THEME.muted, margin: "0 0 18px" }}>
+        {t("Aradığınız sayfa mevcut değil veya taşınmış olabilir.")}
+      </p>
+      <Link to="/" className="arena-btn arena-btn-primary" style={{ textDecoration: "none" }}>
+        {t("Genel Bakış'a dön")}
+      </Link>
+    </div>
+  );
+}
+
 export default function App() {
   const location = useLocation();
   const { t, lang, toggleLang } = useI18n();
   const { theme, toggleTheme } = useTheme();
+
+  // F-11: yan çubuktaki durum noktası canlı sağlık yoklamasına bağlıdır (statik yeşil yanıltıcıydı).
+  const [apiUp, setApiUp] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const ping = async () => {
+      try {
+        const res = await fetch("/healthz", { signal: AbortSignal.timeout(2000) });
+        if (alive) setApiUp(res.ok);
+      } catch {
+        if (alive) setApiUp(false);
+      }
+    };
+    void ping();
+    const timer = window.setInterval(ping, 10_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Determine active phase
   const activePhase = NAV_PHASES.findIndex((ph) =>
@@ -141,7 +178,7 @@ export default function App() {
 
           <div className="arena-sidebar-footer">
             <div style={{ display: "flex", alignItems: "center", gap: 7, marginBottom: 4 }}>
-              <span style={{ width: 7, height: 7, borderRadius: "50%", backgroundColor: THEME.green }} />
+              <span style={{ width: 7, height: 7, borderRadius: "50%", backgroundColor: apiUp === true ? THEME.green : apiUp === false ? THEME.red : THEME.line }} />
               <span style={{ fontWeight: 600, color: THEME.text }}>{t("10 Framework Kayıtlı")}</span>
             </div>
             <div style={{ fontSize: 10.5, color: THEME.subtle }}>
@@ -204,6 +241,7 @@ export default function App() {
               <Route path="/comparison-lab" element={<ComparisonLabPage />} />
               <Route path="/development-studio" element={<DevelopmentStudioPage />} />
               <Route path="/library-exporter" element={<LibraryExporterPage />} />
+              <Route path="*" element={<NotFound />} />
             </Routes>
           </main>
         </div>

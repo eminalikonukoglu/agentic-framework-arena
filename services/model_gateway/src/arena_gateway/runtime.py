@@ -35,6 +35,11 @@ class ModelGateway:
         else:
             self._provider = provider
 
+    @property
+    def model_id(self) -> str:
+        """The single model id every pipeline runs on (F-06 verifiability)."""
+        return str(getattr(self._provider, "model_id", "mock-agent-model"))
+
     def complete(
         self,
         *,

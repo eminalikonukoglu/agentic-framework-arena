@@ -49,10 +49,14 @@ export function useExperiment(experimentId: string | null) {
   const [loading, setLoading] = useState(Boolean(experimentId));
   const lastSeq = useRef(0);
   const currentId = useRef<string | null>(null);
+  const inFlight = useRef(false);
 
   const load = useCallback(async () => {
     const id = currentId.current;
-    if (!id) return;
+    // F-12: 700 ms'lik polling aralığında üst üste binen load() çağrıları aynı partiyi iki kez ekliyordu;
+    // inFlight kilidi ile aynı anda tek yükleme çalışır (deney değişiminde effect kilidi serbest bırakır).
+    if (!id || inFlight.current) return;
+    inFlight.current = true;
     try {
       const detail = await api<Experiment>(`/v1/experiments/${id}`);
       const feed = await api<{ events: ArenaEvent[]; last_seq: number }>(
@@ -65,7 +69,13 @@ export function useExperiment(experimentId: string | null) {
       }
       if (feed.events.length) {
         lastSeq.current = feed.last_seq;
-        setEvents((prev) => [...prev, ...feed.events].slice(-500));
+        // seq bazlı birleştirme: aynı seq'ten çift ekleme olamaz, sıra korunur, son 500 tutulur.
+        setEvents((prev) => {
+          const bySeq = new Map<number, ArenaEvent>();
+          for (const evt of prev) bySeq.set(evt.seq, evt);
+          for (const evt of feed.events) bySeq.set(evt.seq, evt);
+          return [...bySeq.values()].sort((a, b) => a.seq - b.seq).slice(-500);
+        });
       }
       setExperiment(detail);
       setError("");
@@ -73,6 +83,7 @@ export function useExperiment(experimentId: string | null) {
       if (currentId.current !== id) return;
       setError(e instanceof ApiError ? e.message : "Deney verisi alınamadı.");
     } finally {
+      inFlight.current = false;
       setLoading(false);
     }
   }, []);
@@ -80,6 +91,7 @@ export function useExperiment(experimentId: string | null) {
   useEffect(() => {
     currentId.current = experimentId;
     lastSeq.current = 0;
+    inFlight.current = false; // eski deneyin yarım yüklemesi yeni deneyi bekletmesin
     setEvents([]);
     setExperiment(null);
     setError("");

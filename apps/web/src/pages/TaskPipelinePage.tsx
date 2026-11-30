@@ -106,7 +106,8 @@ export function TaskPipelinePage() {
     setStep(stepKeys.includes(s.step as Step) ? (s.step as Step) : "prompt");
     setObjective(s.objective ?? "");
     setFlow(Array.isArray(s.flow?.blocks) ? s.flow : { blocks: [], edges: [] });
-    setScopeQuestions(Array.isArray(s.scopeQuestions) ? s.scopeQuestions : []);
+    const sq = Array.isArray(s.scopeQuestions) ? s.scopeQuestions : [];
+    setScopeQuestions(sq);
     setClarification(Array.isArray(s.clarification) ? s.clarification : []);
     setBenchmarkQuestions(Array.isArray(s.benchmarkQuestions) ? s.benchmarkQuestions : []);
     setBenchmark(Array.isArray(s.benchmark) ? s.benchmark : []);
@@ -118,7 +119,7 @@ export function TaskPipelinePage() {
     setBenchmarkContext(s.benchmarkContext ?? "");
     setBuiltInNotice(Boolean(s.builtInNotice));
     // Aynı taslağın restore sonrası yeniden geçmişe eklenmesini engelle
-    historyKey.current = s.scopeQuestions.length ? JSON.stringify(s.scopeQuestions) : "";
+    historyKey.current = sq.length ? JSON.stringify(sq) : "";
     setNotice(t("Taslak yüklendi — kaldığın yerden devam edebilirsin."));
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -154,6 +155,8 @@ export function TaskPipelinePage() {
   const framework = FRAMEWORKS_DATA.find(({ name }) => name === selectedFw);
   const pipeline = FRAMEWORK_PIPELINES[selectedFw];
   const scope = scopeQuestions.map(([question], index) => ({ question, answer: (clarification[index] ?? []).join(", ") }));
+  // Seçili framework'lerin backend kimlikleri: bilinmeyen ad elenir; boşsa start API'si 400 döndürür.
+  const runIds = runNames.map((name) => FRAMEWORK_IDS[name]).filter(Boolean);
   const runConfig = {
     framework: selectedFw,
     objective,
@@ -266,7 +269,7 @@ export function TaskPipelinePage() {
   }
 
   async function launchArena() {
-    if (launching || !runNames.length) return;
+    if (launching || !runIds.length) return;
     // Buton her zaman tıklanabilir: eksik koşul varsa sessizce kilitlenmek yerine bildirim ver.
     if (!benchmarkReady) {
       setNotice(t("Arenayı başlatmak için önce 10 kriter sorusunun tamamını yanıtla."));
@@ -283,7 +286,7 @@ export function TaskPipelinePage() {
       const threshold = acceptanceRule.minimumPercent / 100;
       const taskData = {
         objective,
-        frameworks: runNames.map((name) => FRAMEWORK_IDS[name]).filter(Boolean),
+        frameworks: runIds,
         taskFlow,
         scope,
         scopeInstruction,
@@ -513,6 +516,7 @@ ${JSON.stringify(runConfig, null, 2).split("\n").slice(0, 14).map((line) => `   
               }}
             >{t("Başarı Kriteri Tasarımı →")}</button>
           </div>
+          {codeModalOpen && (
           <Modal wide title={t("Kod İskeleti — Tam Görünüm")} onClose={() => setCodeModalOpen(false)}>
             <pre className="arena-mono" style={{ overflow: "auto", fontSize: 12, lineHeight: 1.5 }}>{`import json
 
@@ -522,6 +526,7 @@ ${JSON.stringify(runConfig, null, 2).split("\n").map((line) => `        ${JSON.s
     )
     return execute_pipeline(config)`}</pre>
           </Modal>
+          )}
         </>
       )}
 
@@ -588,11 +593,13 @@ ${JSON.stringify(runConfig, null, 2).split("\n").map((line) => `        ${JSON.s
             <button
               type="button"
               className="arena-btn arena-btn-success"
-              disabled={generating || launching || !runNames.length}
+              disabled={generating || launching || !runIds.length}
+              title={!runIds.length ? t("Başlatmak için en az bir framework seçin.") : undefined}
               onClick={() => void launchArena()}
             >
               {launching ? t("Başlatılıyor…") : t("▶ Arenayı Başlat")}
             </button>
+            {!runIds.length && <span role="status" style={{ color: "var(--accent-amber-ink)" }}>{t("Başlatmak için en az bir framework seçin.")}</span>}
             {launching && <span role="status" style={{ color: THEME.cyan }}>{launchStage || t("Deney hazırlanıyor…")}</span>}
           </div>
           {launchError && <p role="alert" style={{ color: THEME.red }}>{launchError}</p>}

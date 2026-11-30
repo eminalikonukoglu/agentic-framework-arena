@@ -8,7 +8,7 @@ import { useI18n } from "../i18n";
 
 export function DashboardPage() {
   const { t, locale } = useI18n();
-  const { list } = useExperimentList();
+  const { list, error: listError, loading: listLoading, refresh } = useExperimentList();
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [systemError, setSystemError] = useState("");
   useEffect(() => {
@@ -186,7 +186,28 @@ export function DashboardPage() {
           </div>
         )}
         <h3 style={{ fontSize: 12, fontWeight: 700, margin: "18px 0 8px", color: THEME.muted, textTransform: "uppercase", letterSpacing: "0.07em" }}>{t("Son Deneyler")}</h3>
-        {list.length === 0 ? (
+        {listError ? (
+          <div
+            role="alert"
+            style={{
+              padding: "12px 14px",
+              backgroundColor: "rgba(220, 53, 69, 0.08)",
+              border: "1px solid rgba(220, 53, 69, 0.45)",
+              borderRadius: 8,
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: 10,
+            }}
+          >
+            <span style={{ flex: "1 1 240px", color: "#b3261e", fontSize: 12.5, fontWeight: 600 }}>
+              {t("Deney listesi alınamadı:")} {listError}
+            </span>
+            <button type="button" className="arena-btn" disabled={listLoading} onClick={() => void refresh()}>
+              {t("Tekrar Dene")}
+            </button>
+          </div>
+        ) : list.length === 0 ? (
           <p style={{ color: THEME.muted, margin: 0, fontSize: 12.5 }}>{t("Henüz deney yok. Görev Stüdyosu'ndan başlatın.")}</p>
         ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

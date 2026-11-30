@@ -49,8 +49,8 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 
-echo [*] Starting FastAPI Backend on http://127.0.0.1:8080 ...
-start "Agentic Arena - API (Port 8080)" cmd /k "cd /d "%ROOT_DIR%" && set "PYTHONPATH=%PYTHONPATH%" && python -m uvicorn arena_api.main:create_app --factory --host 127.0.0.1 --port 8080"
+echo [*] Starting FastAPI Backend on http://127.0.0.1:8080 (supervised: health-probe + auto-restart + logs\api.log) ...
+start "Agentic Arena - API (Port 8080)" cmd /k "cd /d "%ROOT_DIR%" && set "PYTHONPATH=%PYTHONPATH%" && python scripts\supervise_api.py"
 
 echo [*] Starting Vite Web UI on http://127.0.0.1:3000 ...
 start "Agentic Arena - Web UI (Port 3000)" cmd /k "cd /d "%ROOT_DIR%apps\web" && npm run dev -- --host 127.0.0.1 --port 3000"

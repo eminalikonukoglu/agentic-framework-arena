@@ -6,6 +6,15 @@ import click
 import yaml
 from arena_contracts import TaskSpec
 
+# F-17: cp1254 consoles crash on ✓/✗ glyphs (and crash again inside except blocks).
+# Force UTF-8 with replacement characters for both streams, at import time.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):  # e.g. closed stream in odd embedding contexts
+            pass
+
 
 @click.group()
 @click.version_option(version="0.1.0")

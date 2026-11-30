@@ -9,7 +9,8 @@
     "format:write": "prettier --write .",
     "typecheck": "tsc -b",
     "build": "pnpm -r run build",
-    "test": "pnpm -r run test"
+    "test": "pnpm -r run test",
+    "check:modal-guards": "node scripts/check-modal-guards.mjs"
   },
   "devDependencies": {
     "eslint": "^9.0.0",

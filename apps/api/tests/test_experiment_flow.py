@@ -25,7 +25,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 def _create_experiment(client: TestClient, **task: object) -> str:
     project = client.post("/v1/projects", json={"name": "t"}).json()
-    task_data = {"objective": "Sözleşme çelişkileri", "frameworks": DEFAULT_FRAMEWORKS, **task}
+    task_data = {"objective": "SÃ¶zleÅŸme Ã§eliÅŸkileri", "frameworks": DEFAULT_FRAMEWORKS, **task}
     spec = client.post(f"/v1/projects/{project['id']}/specs", json={"task_data": task_data}).json()
     assert client.post(f"/v1/specs/{spec['id']}/approve", params={"expected_hash": spec["spec_hash"]}).status_code == 200
     exp = client.post("/v1/experiments", json={"spec_id": spec["id"]})
@@ -62,7 +62,7 @@ def test_full_flow(client: TestClient) -> None:
     for cand in by_fw.values():
         assert cand["status"] == "completed"
         assert cand["evaluation"]["schema_pass"] is True
-        assert cand["usage"]["source"] == "provider_reported"
+        assert cand["usage"]["source"] == "measured"  # F-36: mock measures its own deterministic calls
         assert cand["usage"]["total_tokens"] > 0
         assert cand["usage"]["requests"] >= 1
         # exact ledger arithmetic: total is strictly prompt + completion (ADR-0006)

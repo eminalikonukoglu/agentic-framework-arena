@@ -78,7 +78,10 @@ class MockProvider:
             total_tokens=total_tokens,
             reasoning_tokens=5,  # Sub-category
             cached_prompt_tokens=0,
-            usage_source=UsageSource.PROVIDER_REPORTED,
+            # F-36: the offline mock measures its own (deterministic) physical calls —
+            # claiming PROVIDER_REPORTED overstated the source. "measured" is exact
+            # and already part of EXACT_USAGE_SOURCES.
+            usage_source=UsageSource.MEASURED,
         )
 
         return {

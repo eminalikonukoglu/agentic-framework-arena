@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { CAPABILITIES, FRAMEWORKS_DATA, THEME } from "../data/mockData";
 import { FRAMEWORK_PIPELINES } from "../data/frameworkRuns";
-import { ApiError, frameworkName, post, STATUS_LABEL, type Candidate, type Ranking } from "../api/client";
+import { ApiError, api, frameworkName, post, STATUS_LABEL, type Candidate, type Ranking, type SystemStatus } from "../api/client";
 import { resolveExperimentId, useExperiment, useExperimentList } from "../api/useExperiment";
 import { ExperimentPicker, NoExperiment } from "../components/ExperimentPicker";
 import { KVRow, PageHeader } from "../components/UI";
@@ -38,6 +38,18 @@ export function ComparisonLabPage() {
     detailHeading.current?.scrollIntoView({ block: "nearest" });
   }, [selectedId]);
   useEffect(() => setSelectedId(null), [expId]);
+
+  // F-06: model etiketi API'nin bildirdiği gerçek model id'sinden okunur (model_snapshot serbest metindir).
+  const [modelId, setModelId] = useState("");
+  useEffect(() => {
+    let alive = true;
+    api<SystemStatus>("/v1/system/status")
+      .then((s) => alive && setModelId(s.model_id ?? ""))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const candidates = experiment?.candidate_details ?? [];
   const measured = useMemo(() => candidates.filter((c) => c.metrics && c.evaluation), [candidates]);
@@ -218,7 +230,7 @@ export function ComparisonLabPage() {
                 <div className="arena-grid-2-asym">
                   <div>
                     <h3 className="arena-card-title">{t("Ölçülen Çalıştırma")}</h3>
-                    <KVRow label={t("Model")} value={experiment?.model_snapshot ?? "—"} />
+                    <KVRow label={t("Model")} value={modelId || experiment?.model_snapshot || "—"} />
                     <KVRow label={t("Token (ledger)")} value={selected.usage ? `${selected.usage.total_tokens.toLocaleString(locale)}${selected.usage.exact === false ? " (~)" : ""}` : "—"} />
                     <KVRow label={t("Süre (ort.)")} value={selected.duration_ms === undefined ? "—" : `${selected.duration_ms.toFixed(2)} ms`} />
                     <KVRow label={t("Tekrar")} value={`${selected.progress.repetitions_done} / ${selected.progress.repetitions_total}`} />

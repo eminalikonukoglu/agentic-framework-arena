@@ -9,6 +9,7 @@ import {
   post,
   STATUS_LABEL,
   type Candidate,
+  type SystemStatus,
 } from "../api/client";
 import { resolveExperimentId, useExperiment, useExperimentList } from "../api/useExperiment";
 import { ExperimentPicker, NoExperiment } from "../components/ExperimentPicker";
@@ -67,6 +68,20 @@ export function ExecutionArenaPage() {
       alive = false;
     };
   }, [specId]);
+
+  // F-06: "Model" etiketi istemcinin serbest metin gönderdiği model_snapshot'ı değil,
+  // API'nin doğruladığı gerçek model id'sini gösterir (system/status → model_id).
+  const [modelId, setModelId] = useState("");
+  useEffect(() => {
+    let alive = true;
+    api<SystemStatus>("/v1/system/status")
+      .then((s) => alive && setModelId(s.model_id ?? ""))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const modelLabel = modelId || experiment?.model_snapshot || "—";
 
   const candidates = experiment?.candidate_details ?? [];
   const selected = candidates.find((c) => c.id === selectedId) ?? candidates[0];
@@ -172,7 +187,7 @@ export function ExecutionArenaPage() {
         <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 8, fontSize: 11.5 }}>
           <span style={{ color: THEME.muted }}>{t("Görev/Deney ID:")} <code className="arena-mono" style={{ color: THEME.cyan }}>{experiment?.id ?? "—"}</code></span>
           <span style={{ color: THEME.muted }}>{t("Şartname ID:")} <code className="arena-mono" style={{ color: THEME.cyan }}>{experiment?.spec_id ?? "—"}</code></span>
-          <span style={{ color: THEME.muted }}>{t("Model:")} <code className="arena-mono">{experiment?.model_snapshot ?? "—"}</code></span>
+          <span style={{ color: THEME.muted }}>{t("Model:")} <code className="arena-mono">{modelLabel}</code></span>
         </div>
         {task?.successCriteria?.metric ? <SuccessTestFlow criteria={task.successCriteria} benchmark={task.benchmarkPlan} /> : null}
       </section>
@@ -306,7 +321,7 @@ export function ExecutionArenaPage() {
                         const lane = 110 + i * 35;
                         const sw = Math.max(1.2, Math.min(5, lk.messages * 0.7));
                         return (
-                          <g key={i}>
+                          <g key={`${lk.from}->${lk.to}`}>
                             <path d={`M${x1} 76 V${lane} H${x2} V80`} fill="none" stroke={THEME.cyan} strokeWidth={sw} strokeOpacity={0.7} markerEnd="url(#arrowT)" />
                             <rect x={(x1 + x2) / 2 - 12} y={lane - 11} width="24" height="22" rx="5" fill="var(--bg-active)" />
                             <text x={(x1 + x2) / 2} y={lane + 4} textAnchor="middle" fill="var(--accent-cyan)" fontSize="12" fontWeight="700">{i + 1}</text>
@@ -331,7 +346,7 @@ export function ExecutionArenaPage() {
                       <thead><tr><th>{t("No")}</th><th>{t("Kaynak")}</th><th>{t("Hedef")}</th><th>{t("Mesaj")}</th><th>Token</th><th>Handoff</th></tr></thead>
                       <tbody>
                         {telemetry.links.map((lk, i) => (
-                          <tr key={i}>
+                          <tr key={`${lk.from}->${lk.to}`}>
                             <td className="arena-mono">{i + 1}</td>
                             <td style={{ fontWeight: 600 }}>{lk.from}</td>
                             <td style={{ color: THEME.muted }}>{lk.to}</td>
@@ -398,7 +413,7 @@ export function ExecutionArenaPage() {
             )}
             <KVRow label={t("Aktif Ajan Sayısı")} value={telemetry.agents.length} />
             <KVRow label={t("Ortalama Mesaj Boyutu")} value={totalMsgs ? `${Math.round(totalTokComm / totalMsgs)} tok` : "—"} />
-            <KVRow label="Model" value={experiment?.model_snapshot ?? "—"} />
+            <KVRow label="Model" value={modelLabel} />
             {selected?.usage && <p style={{ fontSize: 11, color: THEME.subtle }}>{selected.usage.note}</p>}
 
             <div style={{ marginTop: 14 }}>

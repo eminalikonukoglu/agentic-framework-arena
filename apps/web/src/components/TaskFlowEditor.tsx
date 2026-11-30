@@ -238,6 +238,7 @@ export function TaskFlowEditor({
         </ul>
       </details>}
 
+      {wideOpen && (
       <Modal wide title={t("Akış — Geniş Görünüm")} onClose={() => setWideOpen(false)}>
         <FlowCanvas
           flow={flow}
@@ -252,6 +253,7 @@ export function TaskFlowEditor({
         />
         <p className="task-block-help" style={{ marginTop: 10 }}>{t("Geniş görünüm salt okunurdur; düzenlemek için kapatıp ana tuvali kullanın.")}</p>
       </Modal>
+      )}
     </section>
   );
 }
