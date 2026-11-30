@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 arena = "arena_cli.main:cli"
+arena-cli = "arena_cli.main:cli"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/arena_cli"]

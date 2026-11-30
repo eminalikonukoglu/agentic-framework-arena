@@ -922,6 +922,16 @@ body {
   overflow: hidden;
 }
 
+/* F-35: çok uzun tek-satır metinler (50k–100k karakter) kart sınırlarından
+   sızmasın — sözcük-kenar kırılımı tüm kart yüzeylerinde zorunludur. */
+.arena-card,
+.arena-card p,
+.arena-card li,
+.arena-modal-body {
+  overflow-wrap: anywhere;
+  word-break: normal;
+}
+
 .arena-card-pad {
   padding: 20px 22px;
 }

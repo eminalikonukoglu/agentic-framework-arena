@@ -44,4 +44,11 @@ export const DICT_DASHBOARD: Record<string, string> = {
   "Framework ilerlemesi ve ajan telemetrisi": "Framework progress and agent telemetry",
   "Geliştirme Stüdyosu": "Development Studio",
   "Adaptör kodu ve Dual-Gate metrikleri": "Adapter code and Dual-Gate metrics",
+  "Henüz deney yok. Görev Stüdyosu": "No experiments yet. Task Studio",
+  "Henüz ölçülmüş değerlendirme yok. Görev Stüdyosu": "No measured evaluation yet. Task Studio",
+  "Tekrar Dene": "Retry",
+  "Deney listesi alınamadı:": "Could not fetch the experiment list:",
+  "Kayıtlı Framework": "Registered framework",
+  "Aday Framework": "Candidate framework",
+  "Her framework": "Each framework",
 };

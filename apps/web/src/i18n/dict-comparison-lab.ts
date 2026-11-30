@@ -153,4 +153,10 @@ export const DICT_COMPARISON_LAB: Record<string, string> = {
   "Auth Katmanı": "Auth Layer",
   "Güvenlik Denetim": "Security Audit",
   "Onaylayıcı": "Approver",
+  "Aynı görevi, aynı modelle 10 farklı framework": "The same task, 10 different frameworks, the same model",
+  "F1 skoru, token verimliliği ve hız ölçütlerine göre en iyi framework": "The best framework by F1 score, token efficiency, and speed",
+  "Tüm framework": "All frameworks",
+  "Tüm kayıtlı framework": "All registered frameworks",
+  "Hard gate": "Hard gate",
+  "Seçilen adayın pipeline": "The selected candidate's pipeline",
 };

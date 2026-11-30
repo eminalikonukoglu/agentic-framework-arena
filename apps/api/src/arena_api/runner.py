@@ -34,6 +34,9 @@ ROOT = Path(__file__).resolve().parents[4]
 RUNTIMES_DIR = ROOT / "runtimes"
 FIXTURE_DIR = ROOT / "benchmarks" / "fixtures" / "doc-review"
 
+# F-21: duration differences below this many milliseconds count as a speed tie.
+SPEED_TIE_MS = 10.0
+
 # UI display name -> framework id (single source of truth for the web client too)
 FRAMEWORK_IDS: dict[str, str] = {
     "LangGraph": "langgraph",
@@ -470,13 +473,19 @@ def normalize_scores(candidates: list[dict[str, Any]]) -> None:
     done = [c for c in candidates if c.get("measured")]
     if not done:
         return
-    fastest = min(c["measured"]["avg_duration_ms"] for c in done) or 1e-6
+    # F-21: speed is judged on the median repetition duration; differences smaller
+    # than SPEED_TIE_MS count as a tie so millisecond noise cannot crown a winner.
+    durations = {
+        c["id"]: c["measured"].get("median_duration_ms", c["measured"]["avg_duration_ms"]) for c in done
+    }
+    fastest = min(durations.values()) or 1e-6
+    effective = {cid: (fastest if (dur - fastest) < SPEED_TIE_MS else dur) for cid, dur in durations.items()}
     lowest = min(c["measured"]["avg_tokens"] for c in done) or 1
     for c in done:
         m = c["measured"]
         c["metrics"] = {
             "quality": round(m["avg_f1"] * 100, 2),
-            "speed": round(100 * fastest / max(m["avg_duration_ms"], 1e-6), 2),
+            "speed": round(100 * fastest / max(effective[c["id"]], 1e-6), 2),
             "token": round(100 * lowest / max(m["avg_tokens"], 1), 2),
             "reliability": round(100 * m["successes"] / max(m["repetitions"], 1), 2),
         }

@@ -7,7 +7,7 @@ import { TaskQuestionnaire, type TaskQuestion } from "../components/TaskQuestion
 import { TaskFlowEditor } from "../components/TaskFlowEditor";
 import { flowContext, makeTaskFlow, type TaskFlow } from "../components/taskFlow";
 import { FRAMEWORK_PIPELINES } from "../data/frameworkRuns";
-import { ApiError, FRAMEWORK_IDS, post, rememberExperiment } from "../api/client";
+import { ApiError, FRAMEWORK_IDS, post, rememberExperiment, stripBidi } from "../api/client";
 import {
   clearPipelineSnapshot,
   loadHistory,
@@ -411,14 +411,26 @@ export function TaskPipelinePage() {
         <TaskFlowEditor flow={flow} onChange={setFlow} disabled={generating} />
         <section className="arena-card arena-card-pad">
           <label htmlFor="task-objective">{t("Framework Arena'ya ne yaptırmak istiyorsunuz?")}</label>
-          <textarea id="task-objective" className="arena-textarea" style={{ width: "100%", margin: "10px 0" }} rows={5} maxLength={8000} disabled={generating} value={objective} onChange={(event) => setObjective(event.target.value)} />
+          <textarea id="task-objective" className="arena-textarea" style={{ width: "100%", margin: "10px 0" }} rows={5} maxLength={8000} disabled={generating} value={objective} onChange={(event) => setObjective(stripBidi(event.target.value))} />
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 18 }}>
             {SAMPLE_OBJECTIVES.map((sample) => (
               <button type="button" className="arena-btn" key={sample} disabled={generating} onClick={() => setObjective(sample)}>{t(sample).slice(0, 48)}…</button>
             ))}
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-            <button type="button" className="arena-btn arena-btn-primary" disabled={generating || objective.trim().length < 3} onClick={() => void generateDesign("scope", scopeInstruction)}>
+            <button
+              type="button"
+              className="arena-btn arena-btn-primary"
+              disabled={generating || objective.trim().length < 3}
+              onClick={() => {
+                // F-39: elle kurulan akışı sessizce ezme — onay sor ve "akışı koru" yolunu öner.
+                const hasManualWork = flow.blocks.length > 0 || nodes.some((node) => node.trim());
+                if (hasManualWork && !window.confirm(t("Mevcut akışınız yenisiyle değiştirilecek. Devam edilsin mi? (Elle kurduğunuz akışı korumak için 'Akışa Göre Soruları Oluştur' düğmesini kullanın.)"))) {
+                  return;
+                }
+                void generateDesign("scope", scopeInstruction);
+              }}
+            >
               {t("Promptu Gönder ve Akış Oluştur")}
             </button>
             <button type="button" className="arena-btn" disabled={generating || nodes.filter((node) => node.trim()).length < 2} onClick={() => void generateDesign("scope", scopeInstruction, true)}>

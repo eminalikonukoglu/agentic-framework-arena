@@ -160,4 +160,5 @@ export const DICT_FRAMEWORK_HUB: Record<string, string> = {
   "Güvenlik kritik uygulamalar": "Security-critical applications",
   "Microsoft 365 entegrasyonları": "Microsoft 365 integrations",
   "[Auth/RBAC Katmanı]\n        ↓\n  [Orkestratör]\n  ↙         ↘\n[Ajan A]  [Ajan B]\n        ↓\n[Güvenlik Denetim]\n        ↓\n   [Onaylayıcı] → Çıktı": "[Auth/RBAC Layer]\n        ↓\n  [Orchestrator]\n  ↙         ↘\n[Agent A]  [Agent B]\n        ↓\n[Security Audit]\n        ↓\n   [Approver] → Output",
+  "Aramanızla eşleşen framework yok.": "No framework matches your search.",
 };

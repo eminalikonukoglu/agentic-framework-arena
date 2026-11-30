@@ -48,7 +48,7 @@ export const DICT_EXECUTION_ARENA: Record<string, string> = {
   "Bu çalışma için henüz akış olayı yok.": "No flow events yet for this run.",
   "İlerleme": "Progress",
   "Token (ledger)": "Tokens (ledger)",
-  "Süre (ort.)": "Duration (avg)",
+  "Süre (medyan)": "Duration (median)",
   "Hata: ": "Error: ",
 
   // Telemetry
@@ -87,4 +87,34 @@ export const DICT_EXECUTION_ARENA: Record<string, string> = {
   "Aktarılan Handoff": "Relayed Handoffs",
   "türetilmiş": "derived",
   "kesin": "exact",
+
+  // F-37: pending-cancel window
+  "İptal ediliyor": "Cancelling",
+  "⏳ İptal ediliyor…": "⏳ Cancelling…",
+
+  // F-41: the two different durations are now labeled
+  "Duvar saati:": "Wall clock:",
+  "Duvar saati süresi: deney başlangıcından bu ana kadar geçen gerçek süre": "Wall-clock time: real time elapsed since the experiment started",
+  "Net koşu: ": "Net run: ",
+  "Net koşu süresi (işçi süresi; duvar saatinden farklıdır)": "Net run duration (worker time; differs from wall clock)",
+
+  // F-31: explicit framework filter for the live event stream
+  "Framework filtresi": "Framework filter",
+  "Tüm framework'ler": "All frameworks",
+
+  // F-44: stale last-experiment fallback is announced
+  "Kayıtlı son deney artık listede yok; en yeni deneye geçildi.": "The remembered last experiment is no longer in the list; switched to the newest one.",
+  "Tümünü göster": "Show all",
+  "Son 12 olay": "Last 12 events",
+  "⤢ Detaylı Log": "⤢ Detailed Log",
+  "Detaylı Log": "Detailed Log",
+  "Deney ID:": "Experiment ID:",
+  "Şartname:": "Spec:",
+  "Seçili test:": "Selected test:",
+  "Görev/Deney ID:": "Task/Experiment ID:",
+  "Şartname ID:": "Spec ID:",
+  "Model:": "Model:",
+  "Model": "Model",
+  "TEST": "TEST",
+  "Framework": "Framework",
 };

@@ -193,9 +193,11 @@ export function FrameworkHubPage() {
     { icon: "✓", label: t("Yerel (Native)"), color: THEME.green, bg: "var(--accent-green-soft)" },
   ];
 
+  // F-38: seviye filtresi artık SATIR filtresidir (seçilen seviyeye sahip framework'ler);
+  // eşleşmeyen hücreler gizlenmez, kısık opaklıkla vurgusuz gösterilir.
   const filteredFws = FRAMEWORKS_DATA.filter((item) =>
     item.name.toLowerCase().includes(search.toLowerCase())
-  );
+  ).filter((fw) => filter === "all" || fw.caps.some((v) => v === Number(filter)));
 
   const selectedFwData = selectedFw ? FRAMEWORKS_DATA.find((f) => f.name === selectedFw) : null;
   const selectedFwDetail = selectedFw ? FRAMEWORK_DETAILS[selectedFw] : null;
@@ -272,6 +274,13 @@ export function FrameworkHubPage() {
                 </tr>
               </thead>
               <tbody>
+                {filteredFws.length === 0 && (
+                  <tr>
+                    <td colSpan={CAPABILITIES.length + 2} style={{ textAlign: "center", padding: "18px 8px", color: THEME.muted, fontSize: 12.5 }}>
+                      {t("Aramanızla eşleşen framework yok.")}
+                    </td>
+                  </tr>
+                )}
                 {filteredFws.map((fw) => {
                   const isSelected = fw.name === selectedFw;
                   return (
@@ -320,7 +329,7 @@ export function FrameworkHubPage() {
                       {fw.caps.map((val, j) => {
                         const st = capStates[val] ?? capStates[0]!;
                         const capName = CAPABILITIES[j] ?? "";
-                        const isHidden = filter !== "all" && Number(filter) !== val;
+                        const isDimmed = filter !== "all" && Number(filter) !== val;
                         return (
                           <td key={j} style={{ textAlign: "center", padding: "5px 3px" }}>
                             <button
@@ -330,7 +339,7 @@ export function FrameworkHubPage() {
                                 setMatrixDetail({ fw: fw.name, cap: capName, val });
                               }}
                               style={{
-                                display: isHidden ? "none" : "inline-grid",
+                                display: "inline-grid",
                                 placeItems: "center",
                                 width: 36,
                                 height: 23,
@@ -342,6 +351,7 @@ export function FrameworkHubPage() {
                                 color: st.color,
                                 cursor: "pointer",
                                 padding: 0,
+                                opacity: isDimmed ? 0.25 : 1,
                               }}
                               title={`${fw.name} / ${t(capName)}: ${t(st.label)}`}
                             >
@@ -429,7 +439,7 @@ export function FrameworkHubPage() {
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: 8 }}>
                       {[
-                        { label: t("Yıldız"), val: selectedStars.stars.toLocaleString(locale), color: "var(--accent-amber-ink)" },
+                        { label: t("Yıldız"), val: fmtCompact(selectedStars.stars), color: "var(--accent-amber-ink)" },
                         { label: t("Fork"), val: selectedStars.forks != null ? selectedStars.forks.toLocaleString(locale) : "—", color: THEME.blue },
                         { label: t("Açık Issue"), val: selectedStars.openIssues != null ? selectedStars.openIssues.toLocaleString(locale) : "—", color: THEME.red },
                         { label: t("Ana Dil"), val: selectedStars.language ?? selectedFwExtra?.language ?? "—", color: THEME.cyan },

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import statistics
 import threading
 import time
 import uuid
@@ -24,7 +25,7 @@ MAX_EVENTS = 5000
 MAX_REPETITIONS = 10
 DEFAULT_THRESHOLD = 0.90
 
-ACTIVE = {"running", "paused"}
+ACTIVE = {"running", "paused", "cancelling"}  # F-37: cancelling is a live, recoverable state
 RUNNABLE = {"built", "completed", "cancelled", "failed"}
 
 # Sources that carry exact, non-estimated token counts (ADR-0006): provider-reported
@@ -77,7 +78,21 @@ class ArenaState:
             return
         try:
             data = json.loads(self.state_file.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError):
+            return
+        except ValueError:
+            # F-47: a corrupt state file must NOT be silently wiped by the next save.
+            # Move it aside (readable evidence), log loudly, and start empty.
+            timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+            backup = self.state_file.with_name(f"arena_state.corrupt-{timestamp}.json")
+            try:
+                os.replace(self.state_file, backup)
+                logger.error(
+                    "state file is corrupt; backed up to %s and starting with an empty state",
+                    backup.name,
+                )
+            except OSError:
+                logger.error("state file is corrupt and could not be backed up; starting empty")
             return
         self.projects = data.get("projects", {})
         self.specs = data.get("specs", {})
@@ -428,11 +443,16 @@ class ArenaState:
     def cancel(self, exp: dict[str, Any]) -> None:
         with self.lock:
             self._heal_zombie(exp)
+            if exp["status"] == "cancelling":
+                return  # idempotent: a pending cancel stays pending (no duplicate event)
             if exp["status"] not in ACTIVE or exp.get("finished_at"):
                 raise IllegalStateTransitionError(exp["status"], "cancelled")
             self._cancel[exp["id"]].set()
             self._pause[exp["id"]].clear()
+            # F-37: surface the pending-cancel window instead of silently staying "running".
+            exp["status"] = "cancelling"
             self.add_event(exp, None, "experiment.cancel_requested", {})
+            self.add_event(exp, None, "experiment.cancelling", {})
         self.save()
 
     def _reject_if_cancel_pending(self, exp: dict[str, Any], action: str) -> None:
@@ -596,11 +616,17 @@ class ArenaState:
             n = len(reps)
             successes = sum(1 for r in reps if r["ok"])
             last = reps[-1]["score"]
+            durations = [r["duration_ms"] for r in reps]
+            # F-21: the wall-clock duration that feeds the speed score is the MEDIAN of
+            # the repetitions, not the mean — a single scheduler hiccup no longer
+            # dominates the field-relative speed score and flip-flops the winner.
+            median_duration = statistics.median(durations)
             cand["measured"] = {
                 "repetitions": n,
                 "successes": successes,
                 "avg_f1": sum(r["score"]["conflict_f1"] for r in reps) / n,
-                "avg_duration_ms": sum(r["duration_ms"] for r in reps) / n,
+                "avg_duration_ms": sum(durations) / n,
+                "median_duration_ms": median_duration,
                 "avg_tokens": sum(r["tokens"] for r in reps) / n,
             }
             cand["evaluation"] = {
@@ -630,7 +656,7 @@ class ArenaState:
                     else "Token değerleri Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006); tahmin içermez."
                 ),
             }
-            cand["duration_ms"] = round(cand["measured"]["avg_duration_ms"], 3)
+            cand["duration_ms"] = round(cand["measured"]["median_duration_ms"], 3)
             cand["telemetry"] = runner.build_telemetry(all_events)
             cand["error"] = next((r["error"] for r in reps if r["error"]), None)
             cand["status"] = "completed" if successes else "failed"

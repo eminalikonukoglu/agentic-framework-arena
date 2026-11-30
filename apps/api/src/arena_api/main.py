@@ -13,7 +13,9 @@ from fastapi import FastAPI, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, Field, StrictFloat, StrictInt, field_validator
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from arena_api import runner
 from arena_api.experiments import (
@@ -103,15 +105,44 @@ def create_app() -> FastAPI:
         response.headers["X-Correlation-ID"] = corr_id
         return response
 
+    # F-09: the kernel raises with English messages; the API surface speaks Turkish.
+    # The original message is preserved in `detail` for tooling and logs.
+    def _tr_messages(code: str, details: Any) -> str | None:
+        if not isinstance(details, dict):
+            return None
+        if code == "ILLEGAL_STATE_TRANSITION":
+            return f"Bu işlem mevcut deney durumunda yapılamaz ({details.get('current')} → {details.get('target')})."
+        if code == "SPEC_NOT_APPROVED":
+            return "Görev şartnamesi henüz onaylanmadı; önce 'Kriterleri Onayla' adımını tamamlayın."
+        if code == "RESOURCE_NOT_FOUND":
+            return f"İstenen kaynak bulunamadı: {details.get('resource_type', 'kayıt')}."
+        if code == "GATEWAY_MODEL_OVERRIDE_DENIED":
+            return "Model seçimi kilitli; farklı bir model isteği reddedildi."
+        if code == "BUDGET_EXCEEDED":
+            return f"Token bütçesi aşıldı ({details.get('resource')}): {details.get('current')} > {details.get('limit')}."
+        return None
+
+    # F-43: never echo attacker-controlled identifiers verbatim into responses.
+    def _cap(value: Any) -> Any:
+        if isinstance(value, str):
+            return value if len(value) <= 200 else value[:200] + "…"
+        if isinstance(value, dict):
+            return {str(key): _cap(item) for key, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_cap(item) for item in value]
+        return value
+
     def _error_envelope(request: Request, exc: ArenaError, status_code: int) -> JSONResponse:
         corr_id = getattr(request.state, "correlation_id", "unknown")
+        details = _cap(exc.details)
+        message = _tr_messages(exc.code, details) or exc.message
         return JSONResponse(
             status_code=status_code,
             content={
                 "code": exc.code,
-                "message": exc.message,
-                "detail": exc.message,
-                "details": exc.details,
+                "message": message,
+                "detail": _cap(exc.message),
+                "details": details,
                 "correlation_id": corr_id,
                 "retryable": exc.retryable,
             },
@@ -183,6 +214,44 @@ def create_app() -> FastAPI:
                 "correlation_id": corr_id,
                 "retryable": False,
             },
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> Response:
+        """F-43: route-level HTTP errors (404 Not Found etc.) use the same envelope
+        as everything else; structured dict details (task-design 502/503) survive."""
+        corr_id = getattr(request.state, "correlation_id", "unknown")
+        if isinstance(exc.detail, dict):
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={**exc.detail, "correlation_id": corr_id},
+                headers=getattr(exc, "headers", None),
+            )
+        code_map = {
+            status.HTTP_400_BAD_REQUEST: "BAD_REQUEST",
+            status.HTTP_401_UNAUTHORIZED: "UNAUTHORIZED",
+            status.HTTP_403_FORBIDDEN: "FORBIDDEN",
+            status.HTTP_404_NOT_FOUND: "NOT_FOUND",
+            status.HTTP_405_METHOD_NOT_ALLOWED: "METHOD_NOT_ALLOWED",
+        }
+        message_map = {
+            status.HTTP_404_NOT_FOUND: "İstenen kaynak ya da sayfa bulunamadı.",
+            status.HTTP_405_METHOD_NOT_ALLOWED: "Bu adres bu HTTP metodunu desteklemiyor.",
+        }
+        code = code_map.get(exc.status_code, f"HTTP_{exc.status_code}")
+        raw_detail = exc.detail if isinstance(exc.detail, str) else ""
+        message = message_map.get(exc.status_code) or raw_detail or "İstek işlenemedi."
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={
+                "code": code,
+                "message": message,
+                "detail": raw_detail or message,
+                "details": {},
+                "correlation_id": corr_id,
+                "retryable": False,
+            },
+            headers=getattr(exc, "headers", None),
         )
 
     # Health & Readiness
@@ -266,6 +335,8 @@ def create_app() -> FastAPI:
                     raise ValueError(f"weights['{key}'] sonlu (finite) bir sayı olmalı; NaN/Infinity geçersiz.")
                 if number < 0:
                     raise ValueError(f"weights['{key}'] negatif olamaz.")
+                if number > 100:  # F-30: UI slider 0-100; API aynı üst sınıra tabi
+                    raise ValueError(f"weights['{key}'] 100'ü aşamaz (girilen: {number}).")
                 cleaned[key] = number
             return cleaned
 
@@ -716,5 +787,26 @@ def create_app() -> FastAPI:
                 "X-Content-SHA256": digest,
             },
         )
+
+    # F-16: declare the real error contract on every route — previously 400/403/404/409
+    # responses existed in code but were absent from /openapi.json, so strict clients
+    # silently mismatched.
+    common_responses = {
+        code: {"description": description}
+        for code, description in {
+            400: "ArenaError zarfı (code/message/details/correlation_id)",
+            403: "Politika reddi (ör. GATEWAY_MODEL_OVERRIDE_DENIED)",
+            404: "Kaynak bulunamadı (RESOURCE_NOT_FOUND / NOT_FOUND)",
+            409: "Durum çatışması (ILLEGAL_STATE_TRANSITION / SPEC_NOT_APPROVED / CANCEL_PENDING)",
+            413: "Gövde 256 KB sınırını aşıyor (PAYLOAD_TOO_LARGE)",
+            422: "Doğrulama hatası (VALIDATION_ERROR zarfı)",
+            500: "Beklenmeyen hata (INTERNAL_ERROR zarfı)",
+        }.items()
+    }
+    for route in app.routes:
+        if isinstance(route, APIRoute):
+            merged = dict(common_responses)
+            merged.update(route.responses or {})
+            route.responses = merged
 
     return app

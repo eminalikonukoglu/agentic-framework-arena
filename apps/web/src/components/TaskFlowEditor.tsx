@@ -185,6 +185,9 @@ export function TaskFlowEditor({
           onChange({ ...flow, blocks: [...flow.blocks, block] });
           setActiveId(block.id);
         }}>+ {t("Blok Ekle")}</button>
+        <span className="arena-mono" style={{ fontSize: 10.5, color: flow.blocks.length >= BLOCK_LIMIT ? "var(--accent-amber-ink)" : "var(--text-muted)", fontWeight: 600 }} title={t("Blok limiti: akışta en fazla 16 blok olabilir")}>
+          {flow.blocks.length}/{BLOCK_LIMIT}
+        </span>
         <label>
           {t("Bağlantı türü")} <select className="arena-select" value={kind} disabled={disabled} onChange={(event) => setKind(event.target.value as FlowEdge["kind"])}>
             {Object.entries(EDGE_LABELS).map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}

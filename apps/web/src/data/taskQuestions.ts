@@ -21,7 +21,7 @@ export const BENCHMARK_QUESTIONS: readonly TaskQuestion[] = [
   ["Ana başarı ölçütü ne olsun?", "Görev başarı oranı", "F1 skoru", "Referansla tam eşleşme"],
   ["Ana ölçütün kabul eşiği kaç olsun?", "%80", "%90", "%95"],
   ["Hangi hata doğrudan başarısız sayılmalı?", "Geçersiz çıktı biçimi", "Kritik bulgunun atlanması", "Dayanaksız sonuç", "Hepsi"],
-  ["Her senaryo kaç kez tekrarlansın?", "1", "3", "5"],
+  ["Her senaryo kaç kez tekrarlansın?", "1", "2", "3", "5", "10"],
   ["Hangi ek ölçümler kaydedilsin?", "Süre", "Token kullanımı", "Süre ve token kullanımı", "Ek ölçüm yok"],
   ["Başarısız sonuçlar nasıl raporlansın?", "Örnek bazında", "Hata türüne göre", "Her iki şekilde"],
 ];

@@ -29,4 +29,8 @@ export const DICT_SHARED: Record<string, string> = {
   "Tamamlandı": "Completed",
   "İptal edildi": "Cancelled",
   "Başarısız": "Failed",
+  "Sayfa bulunamadı": "Page not found",
+  "Aradığınız sayfa mevcut değil veya taşınmış olabilir.": "The page you are looking for does not exist or has moved.",
+  "Framework Arena": "Framework Arena",
+  "Görev Stüdyosu": "Task Studio",
 };

@@ -45,9 +45,22 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
 
 export const post = <T>(path: string, json?: unknown) => api<T>(path, { method: "POST", json: json ?? {} });
 
+// F-34: U+202A–U+202E ve U+2066–U+2069 (bidi yön denetim karakterleri) metnin ekrandaki
+// yönünü fiilen ters çevirebilir (spoofing vektörü); kullanıcı metninden temizlenir.
+const BIDI_CONTROL = /[\u202A-\u202E\u2066-\u2069]/g;
+export const stripBidi = (value: string) => value.replace(BIDI_CONTROL, "");
+
 // ---- Domain types (mirror apps/api) ----
 
-export type ExperimentStatus = "created" | "built" | "running" | "paused" | "completed" | "cancelled" | "failed";
+export type ExperimentStatus =
+  | "created"
+  | "built"
+  | "running"
+  | "paused"
+  | "cancelling" // F-37: cancel requested, terminal transition still pending
+  | "completed"
+  | "cancelled"
+  | "failed";
 export type CandidateStatus = "ready" | "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface Metrics {
@@ -246,13 +259,14 @@ export const lastExperimentId = (): string | null => {
 };
 
 export const isActive = (status: ExperimentStatus | undefined) =>
-  status === "running" || status === "paused";
+  status === "running" || status === "paused" || status === "cancelling";
 
 export const STATUS_LABEL: Record<ExperimentStatus, string> = {
   created: "Oluşturuldu",
   built: "Hazır",
   running: "Çalışıyor",
   paused: "Duraklatıldı",
+  cancelling: "İptal ediliyor", // F-37
   completed: "Tamamlandı",
   cancelled: "İptal edildi",
   failed: "Başarısız",

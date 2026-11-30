@@ -6,8 +6,10 @@ import {
   ApiError,
   frameworkName,
   isActive,
+  lastExperimentId,
   post,
   STATUS_LABEL,
+  stripBidi,
   type Candidate,
   type SystemStatus,
 } from "../api/client";
@@ -37,9 +39,25 @@ export function ExecutionArenaPage() {
   const expId = chosen ?? resolveExperimentId(routed, list);
   const { experiment, events, error, reload } = useExperiment(expId);
 
+  // F-44: localStorage'daki son deney artık çözülemezse sessizce en yeniye düşmek yerine
+  // kullanıcıya açıkça bildirilir (şeffaflık; çökme yok). not: useExperiment'ın remember
+  // effect'i geçersiz id'yi geçerliyiyle üzerine yazdığı için değer RENDER fazında
+  // (overwrite'tan önce) hesaplanır ve efektle kalıcıya bağlanır.
+  const fallbackCandidate = useMemo(() => {
+    if (!list.length || routed || chosen) return null;
+    const remembered = lastExperimentId();
+    return Boolean(remembered) && !list.some((e) => e.id === remembered);
+  }, [list.length, routed, chosen]);
+  const [fallbackNotice, setFallbackNotice] = useState(false);
+  useEffect(() => {
+    if (chosen) setFallbackNotice(false); // kullanıcı bilinçli seçim yaptıysa bildirim kalkar
+    else if (fallbackCandidate) setFallbackNotice(true);
+  }, [fallbackCandidate, chosen]);
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [showAllEvents, setShowAllEvents] = useState(false);
+  const [eventFilter, setEventFilter] = useState<string>("all");
   const [logOpen, setLogOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
@@ -113,8 +131,9 @@ export function ExecutionArenaPage() {
   const tokCommDerived = telemetry.links.some((l) => (l.derived_tokens ?? 0) > 0);
   const sentLinks = telemetry.links.filter((l) => l.from === selectedAgent);
   const receivedLinks = telemetry.links.filter((l) => l.to === selectedAgent);
-  const filteredEvents = events
-    .filter((e) => e.framework_id === null || e.framework_id === selected?.framework_id);
+  const filteredEvents = eventFilter === "all"
+    ? events
+    : events.filter((e) => e.framework_id === null || e.framework_id === eventFilter);
   const shownEvents = (showAllEvents ? filteredEvents : filteredEvents.slice(-12)).slice().reverse();
 
   async function control(action: "pause" | "resume" | "cancel" | "run") {
@@ -157,11 +176,18 @@ export function ExecutionArenaPage() {
               <span style={{ color: THEME.line }}>|</span>
               <span>{t("Toplam:")} <strong className="arena-mono" style={{ color: THEME.text }}>{(totalTokens / 1000).toFixed(1)}K</strong></span>
               <span style={{ color: THEME.line }}>|</span>
-              <span className="arena-mono" style={{ color: "var(--accent-amber-ink)" }}>{(elapsedMs / 1000).toFixed(1)} {t("sn")}</span>
+              <span className="arena-mono" style={{ color: "var(--accent-amber-ink)" }} title={t("Duvar saati süresi: deney başlangıcından bu ana kadar geçen gerçek süre")}>
+                {t("Duvar saati:")} {(elapsedMs / 1000).toFixed(1)} {t("sn")}
+              </span>
             </div>
             {status === "running" && <button disabled={busy} onClick={() => void control("pause")} className="arena-btn arena-btn-primary">{t("❚❚ Duraklat")}</button>}
             {status === "paused" && <button disabled={busy} onClick={() => void control("resume")} className="arena-btn arena-btn-primary">{t("▶ Sürdür")}</button>}
-            {active && <button disabled={busy} onClick={() => void control("cancel")} className="arena-btn">{t("■ İptal Et")}</button>}
+            {status === "cancelling" && (
+              <span role="status" style={{ color: "var(--accent-amber-ink)", fontWeight: 600, alignSelf: "center", fontSize: 12 }}>
+                {t("⏳ İptal ediliyor…")}
+              </span>
+            )}
+            {active && status !== "cancelling" && <button disabled={busy} onClick={() => void control("cancel")} className="arena-btn">{t("■ İptal Et")}</button>}
             {(status === "built" || status === "completed" || status === "cancelled" || status === "failed") && (
               <button disabled={busy} onClick={() => void control("run")} className="arena-btn arena-btn-primary">
                 {status === "built" ? t("▶ Çalıştır") : t("↻ Yeniden Çalıştır")}
@@ -171,6 +197,11 @@ export function ExecutionArenaPage() {
         }
       />
 
+      {fallbackNotice && expId && (
+        <p role="status" style={{ color: "var(--accent-amber-ink)", margin: 0 }}>
+          {t("Kayıtlı son deney artık listede yok; en yeni deneye geçildi.")}
+        </p>
+      )}
       {(error || actionError) && <p role="alert" style={{ color: THEME.red }}>{actionError || error}</p>}
       {experiment?.error && <p role="alert" style={{ color: THEME.red }}>{t("Deney hatası: ")}{experiment.error}</p>}
       {experiment && !experiment.fixture?.integrity_verified && experiment.fixture && (
@@ -179,7 +210,7 @@ export function ExecutionArenaPage() {
 
       <section className="arena-card arena-card-pad" aria-labelledby="run-success-criteria">
         <h2 className="arena-card-title" id="run-success-criteria">{t("Görev ve Başarı Kriterleri")}</h2>
-        <p>{task?.objective ?? experiment?.objective}</p>
+        <p>{stripBidi(task?.objective ?? experiment?.objective ?? "")}</p>
         <p style={{ color: THEME.muted, fontSize: 12 }}>
           {t("Veri seti: ")}{experiment?.fixture?.benchmark_id ?? "doc-review"}{t(" (etiketli çelişki: ")}{experiment?.fixture?.labeled_conflicts ?? "—"}{t(") · ")}
           {t("Kabul eşiği: F1 ≥ ")}{experiment ? experiment.threshold.toFixed(2) : "—"}{t(" · Tekrar: ")}{experiment?.repetitions ?? "—"}
@@ -222,8 +253,8 @@ export function ExecutionArenaPage() {
                   <small className="arena-mono" style={{ color: THEME.muted, fontSize: 10.5 }}>
                     {c.id ? `#${c.id.slice(-8)}` : "—"} · {c.usage ? `${c.usage.total_tokens.toLocaleString(locale)} tok` : "—"}
                   </small>
-                  <small className="arena-mono" style={{ fontSize: 10.5, textAlign: "right", fontWeight: 700, color: c.evaluation ? (c.evaluation.eligible ? THEME.green : THEME.red) : THEME.muted }}>
-                    {c.evaluation ? `${t("TEST")} ${c.evaluation.eligible ? "GEÇTİ" : "KALDI"} · F1 ${c.evaluation.conflict_f1.toFixed(2)}` : fmtDuration(c.duration_ms)}
+                  <small className="arena-mono" style={{ fontSize: 10.5, textAlign: "right", fontWeight: 700, color: c.evaluation ? (c.evaluation.eligible ? THEME.green : THEME.red) : THEME.muted }} title={t("Net koşu süresi (işçi süresi; duvar saatinden farklıdır)")}>
+                    {c.evaluation ? `${t("TEST")} ${c.evaluation.eligible ? "GEÇTİ" : "KALDI"} · F1 ${c.evaluation.conflict_f1.toFixed(2)}` : `${t("Net koşu: ")}${fmtDuration(c.duration_ms)}`}
                   </small>
                   <div style={{ gridColumn: "1/-1", height: 3, background: THEME.lineSubtle, borderRadius: 999, overflow: "hidden", marginTop: 2 }}>
                     <div style={{ width: `${pct}%`, height: "100%", background: failed ? THEME.red : isDone ? THEME.green : THEME.cyan, transition: "width .3s ease" }} />
@@ -272,7 +303,7 @@ export function ExecutionArenaPage() {
                 {[
                   { label: t("İlerleme"), value: `${progressOf(selected)}% (${selected.progress.repetitions_done}/${selected.progress.repetitions_total})`, color: selected.status === "completed" ? THEME.green : THEME.cyan },
                   { label: t("Token (ledger)"), value: selected.usage ? selected.usage.total_tokens.toLocaleString(locale) : "—", color: THEME.text },
-                  { label: t("Süre (ort.)"), value: fmtDuration(selected.duration_ms), color: THEME.text },
+                  { label: t("Süre (medyan)"), value: fmtDuration(selected.duration_ms), color: THEME.text },
                   { label: "F1 / Hard Gate", value: selected.evaluation ? `${selected.evaluation.conflict_f1.toFixed(2)} ${selected.evaluation.eligible ? "✓" : "✗"}` : "—", color: selected.evaluation ? (selected.evaluation.eligible ? THEME.green : THEME.red) : THEME.muted },
                 ].map((m, i) => (
                   <div key={m.label} style={{ padding: "12px 16px", borderRight: i < 3 ? `1px solid ${THEME.line}` : "none", textAlign: "center" }}>
@@ -374,6 +405,18 @@ export function ExecutionArenaPage() {
           <div className="arena-card-header">
             <h2 className="arena-card-title">{t("Canlı Olaylar")}</h2>
             <span style={{ display: "inline-flex", gap: 8, alignItems: "center" }}>
+              <select
+                aria-label={t("Framework filtresi")}
+                value={eventFilter}
+                onChange={(e2) => setEventFilter(e2.target.value)}
+                className="arena-btn"
+                style={{ padding: "4px 8px", fontSize: 11.5 }}
+              >
+                <option value="all">{t("Tüm framework'ler")}</option>
+                {candidates.map((c) => (
+                  <option key={c.id} value={c.framework_id}>{frameworkName(c.framework_id)}</option>
+                ))}
+              </select>
               <button type="button" className="arena-btn" onClick={() => setShowAllEvents((v) => !v)}>
                 {showAllEvents ? t("Son 12 olay") : `${t("Tümünü göster")} (${filteredEvents.length})`}
               </button>
