@@ -228,15 +228,32 @@ def entrypoint_name(source: str) -> str:
     return match.group(1)
 
 
-def _load_module(framework_id: str) -> tuple[Any, str]:
-    source = load_skeleton_source(framework_id)
-    name = entrypoint_name(source)
-    path = runtime_dir(framework_id) / "skeleton" / "main.py"
-    spec = importlib.util.spec_from_file_location(f"arena_worker_{framework_id.replace('-', '_')}", path)
-    if spec is None or spec.loader is None:
-        raise ImportError(framework_id)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+def _load_module(framework_id: str, source: str | None = None) -> tuple[Any, str]:
+    """Çalışma modülünü üretir: varsayılan diskteki iskelet; kaynak verilirse ajan
+    zenginleştirmesiyle gelen metin (derlenip sentetik modüle yüklenir).
+
+    Sentetik modülde ``__file__`` gerçek iskelet yolunu gösterir — böylece
+    ``_fixture_documents`` benzeri ``Path(__file__)`` tabanlı yardımcılar hem
+    zenginleştirilmiş hem referans kaynakta aynı davranır.
+    """
+    if source is None:
+        code_text = load_skeleton_source(framework_id)
+        path = runtime_dir(framework_id) / "skeleton" / "main.py"
+    else:
+        code_text = source
+        path = runtime_dir(framework_id) / "skeleton" / "main.py"
+    name = entrypoint_name(code_text)
+    module_name = f"arena_worker_{framework_id.replace('-', '_')}"
+    if source is None:
+        spec = importlib.util.spec_from_file_location(module_name, path)
+        if spec is None or spec.loader is None:
+            raise ImportError(framework_id)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    else:
+        module = importlib.util.module_from_spec(importlib.util.ModuleSpec(module_name, None))
+        module.__file__ = str(path)  # sentinel path: fallback doküman çözümlemesi doğru çalışsın
+        exec(compile(code_text, str(path), "exec"), module.__dict__)  # noqa: S102 — güvenlik watchdog'u üretim anında bu kaynağı zaten denetledi
     return module, name
 
 
@@ -310,6 +327,28 @@ def fixture_state() -> dict[str, Any]:
         "integrity_verified": verified,
         "labeled_conflicts": labeled,
         "public_input": f"benchmarks/fixtures/doc-review/{manifest['public_samples'][0]['path']}",
+    }
+
+
+def custom_fixture_state(input_dir: Path, expected_conflicts: int | None) -> dict[str, Any]:
+    """Kullanıcının yüklediği görev verisinden deney düzeyi fixture üretir.
+
+    Yüklenen belgeler ``_stage_input_files`` tarafından ``<input_dir>/*.txt``
+    olarak normalize edilir (iskeletler kardeş ``*.txt`` dosyalarını okur).
+    Etiket yalnız kullanıcı beyan ettiyse (``expected_conflicts``) gelir; beyan
+    edilmemişse ``labeled_conflicts=None`` döner ve skorlama dürüst "etiketsiz"
+    modda çalışır — sıfırla doldurulmuş sahte F1 üretilmez.
+    """
+    files = sorted(p for p in input_dir.glob("*.txt") if p.is_file())
+    if not files:
+        raise RuntimeError("Yüklenen görev verisi .txt belgesi üretilemedi; yükleme bozuk görünüyor.")
+    return {
+        "benchmark_id": "custom-upload",
+        "integrity_verified": True,
+        "document_count": len(files),
+        "labeled_conflicts": expected_conflicts,
+        "label_source": "declared" if expected_conflicts is not None else "none",
+        "public_input": str(files[0]),
     }
 
 
@@ -418,7 +457,7 @@ def normalize_acceptance_rule(rule: Any) -> dict[str, Any] | None:
 
 def score_output(
     output: Any,
-    labeled: int,
+    labeled: int | None,
     threshold: float,
     acceptance_rule: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -427,27 +466,49 @@ def score_output(
     ``mandatoryFailure`` terimi çıktı metninde (JSON serileştirmesi üzerinden,
     büyük/küçük harf duyarsız) aranır; eşleşme o tekrarın hard-gate değerlendirmesini
     düşürür — çağıran taraf (_run_candidate) bu tekrarı FAIL sayar.
+
+    Etiketsiz mod (özel yükleme + beyan edilmemiş beklenen değer): ``labeled=None``
+    iken F1 HESAPLANMAZ ve None raporlanır; uygunluk yalnız şema + zorunlu terim
+    kapısına bağlıdır. Sıfırla doldurulmuş sahte bir F1 üretilmez — kalite metni
+    "bilinmiyor" olarak aşağı akışa taşınır.
     """
     schema_ok = valid_report_schema(output)
     predicted = extract_conflict_count(output) if schema_ok else None
-    tp = min(predicted or 0, labeled)
-    precision = tp / predicted if predicted else 0.0
-    recall = tp / labeled if labeled else 0.0
-    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
-    criteria = [
-        _evaluator.evaluate_criterion("valid_schema", CriterionPolicy.REQUIRED, schema_ok, True, "json_schema"),
-        _evaluator.evaluate_criterion("conflict_f1", CriterionPolicy.REQUIRED, round(f1, 4), threshold, "labeled_f1"),
-    ]
-    result = {
-        "schema_pass": schema_ok,
-        "predicted_conflicts": predicted,
-        "labeled_conflicts": labeled,
-        "precision": round(precision, 4),
-        "recall": round(recall, 4),
-        "conflict_f1": round(f1, 4),
-        "eligible": _evaluator.check_hard_gates(criteria),
-        "criteria": [c.model_dump(mode="json") for c in criteria],
-    }
+    if labeled is None:
+        criteria = [
+            _evaluator.evaluate_criterion("valid_schema", CriterionPolicy.REQUIRED, schema_ok, True, "json_schema"),
+        ]
+        result = {
+            "schema_pass": schema_ok,
+            "predicted_conflicts": predicted,
+            "labeled_conflicts": None,
+            "label_mode": "unlabeled",
+            "precision": None,
+            "recall": None,
+            "conflict_f1": None,
+            "eligible": _evaluator.check_hard_gates(criteria),
+            "criteria": [c.model_dump(mode="json") for c in criteria],
+        }
+    else:
+        tp = min(predicted or 0, labeled)
+        precision = tp / predicted if predicted else 0.0
+        recall = tp / labeled if labeled else 0.0
+        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        criteria = [
+            _evaluator.evaluate_criterion("valid_schema", CriterionPolicy.REQUIRED, schema_ok, True, "json_schema"),
+            _evaluator.evaluate_criterion("conflict_f1", CriterionPolicy.REQUIRED, round(f1, 4), threshold, "labeled_f1"),
+        ]
+        result = {
+            "schema_pass": schema_ok,
+            "predicted_conflicts": predicted,
+            "labeled_conflicts": labeled,
+            "label_mode": "declared",
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "conflict_f1": round(f1, 4),
+            "eligible": _evaluator.check_hard_gates(criteria),
+            "criteria": [c.model_dump(mode="json") for c in criteria],
+        }
     term = (acceptance_rule or {}).get("mandatoryFailure")
     if term:
         # Gece döngüsü: frontend çoklu hard-gate seçimini ", " ile birleştirip
@@ -557,6 +618,8 @@ def run_worker(
     repetition: int,
     on_event: Callable[[dict[str, Any]], None] | None = None,
     cancel_flag: threading.Event | None = None,
+    fixture: dict[str, Any] | None = None,
+    source: str | None = None,
 ) -> dict[str, Any]:
     """Run one repetition of a framework worker and return measurements.
 
@@ -571,13 +634,19 @@ def run_worker(
     buradan yazılmaz — tek framework'ün asılması deneyin diğer framework'lerine
     sıçramaz. Kullanıcı iptali yalnız İÇERİ doğru yayılır: ``cancel_flag``
     protokole birleşik görünümle iletilir ve işçi kooperatif olarak durur.
+
+    ``fixture`` verilirse girdi onun ``public_input`` alanından gelir (özel
+    yükleme yolu); verilmezse stok doc-review fixture'ı doğrulanıp kullanılır.
+    ``source`` verilirse çalıştırılan kod o metindir (ajan zenginleştirmesi);
+    verilmezse diskteki referans iskelet çalışır (davranış değişmez).
     """
-    module, entry = _load_module(framework_id)
+    input_ref = (fixture or fixture_state())["public_input"]
+    module, entry = _load_module(framework_id, source)
     spec = RunSpec(
         run_id=generate_id("run"),
         candidate_id=candidate_id,
         experiment_id=experiment_id,
-        input_ref=fixture_state()["public_input"],
+        input_ref=input_ref,
         repetition=repetition,
         gateway_base_url=os.getenv("ARENA_GATEWAY_BASE_URL", "http://127.0.0.1:8000/v1"),
         tool_broker_url=os.getenv("ARENA_TOOL_BROKER_URL", "http://127.0.0.1:8001/v1"),
@@ -662,8 +731,12 @@ def normalize_scores(candidates: list[dict[str, Any]]) -> None:
     lowest = min(c["measured"]["avg_tokens"] for c in done) or 1
     for c in done:
         m = c["measured"]
+        avg_f1 = m.get("avg_f1")
         c["metrics"] = {
-            "quality": round(m["avg_f1"] * 100, 2),
+            # Etiketsiz koşumlarda (özel yükleme, beyan edilmemiş etiket) F1
+            # hesaplanamaz: quality bilinmiyor demektir, 0'a ezilmez — None
+            # taşınır ve sıralama uçlarında "bilinmiyor" olarak işaretlenir.
+            "quality": round(avg_f1 * 100, 2) if avg_f1 is not None else None,
             "speed": round(100 * fastest / max(effective[c["id"]], 1e-6), 2),
             "token": round(100 * lowest / max(m["avg_tokens"], 1), 2),
             "reliability": round(100 * m["successes"] / max(m["repetitions"], 1), 2),

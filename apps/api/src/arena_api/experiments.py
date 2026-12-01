@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -73,6 +74,9 @@ class ArenaState:
         self.experiments: dict[str, dict[str, Any]] = {}
         self.candidates: dict[str, dict[str, Any]] = {}
         self.exports: dict[str, dict[str, Any]] = {}
+        # Görev testleri için yüklenen veri belgeleri (F-feature): metadata
+        # state'te, içerik diskte data/uploads/<id>/ altında yaşar.
+        self.uploads: dict[str, dict[str, Any]] = {}
         # rev-2 gate finding: terminal candidates live in per-experiment sidecar
         # files; hydrated blobs are cached here (immutable after terminal → never
         # invalidated except by a re-run in start()). NOT part of _serialize.
@@ -109,8 +113,12 @@ class ArenaState:
         self.experiments = data.get("experiments", {})
         self.candidates = data.get("candidates", {})
         self.exports = data.get("exports", {})
+        self.uploads = data.get("uploads", {})
         migrated = False
         for exp in self.experiments.values():  # a restart interrupts running work
+            # Ajan zenginleştirmesi bayrağı süreç-yaşam döngüsündedir; restart
+            # sonrası yapışık kalırsa deney sonsuza kadar "busy" olur.
+            exp.pop("refining", None)
             if exp["status"] in ACTIVE:
                 exp["status"] = "failed"
                 exp["error"] = "Sunucu yeniden başlatıldığı için çalışma yarıda kesildi."
@@ -242,6 +250,7 @@ class ArenaState:
                 "experiments": self.experiments,
                 "candidates": self.candidates,
                 "exports": self.exports,
+                "uploads": self.uploads,
             },
             ensure_ascii=False,
             separators=(",", ":"),  # rev-2 gate finding: ~11% smaller dump, cheaper GIL hold
@@ -551,6 +560,10 @@ class ArenaState:
                     "framework_id": fw,
                     "status": "ready",
                     "code": runner.load_skeleton_source(fw),
+                    # Ajan zenginleştirmesi build uç noktasında yapılır; bu alan
+                    # kodun kökenini dürüstçe raporlar (reference-skeleton |
+                    # agent-refined | agent-refined-failed:<neden>).
+                    "code_source": "reference-skeleton",
                     "metrics": None,
                     "evaluation": None,
                     "usage": None,
@@ -604,13 +617,21 @@ class ArenaState:
             )
             for cid in exp["candidates"]:
                 cand = self.candidates[cid]
+                # Snapshot the skeleton actually executed by this run: a
+                # rebuild may not have happened since the previous run, so
+                # the build-time copy can be stale. EXCEPTION: agent-refined
+                # code (code_source="agent-refined") is the deliberate build
+                # artifact — re-running must execute the refined pipeline, not
+                # silently resurrect the reference skeleton.
+                refreshed_code = (
+                    cand["code"]
+                    if cand.get("code_source") == "agent-refined" and cand.get("code")
+                    else runner.load_skeleton_source(cand["framework_id"])
+                )
                 cand.update(
                     {
                         "status": "queued",
-                        # Snapshot the skeleton actually executed by this run: a
-                        # rebuild may not have happened since the previous run, so
-                        # the build-time copy can be stale.
-                        "code": runner.load_skeleton_source(cand["framework_id"]),
+                        "code": refreshed_code,
                         "metrics": None,
                         "evaluation": None,
                         "usage": None,
@@ -732,15 +753,48 @@ class ArenaState:
         cancel = self._cancel[exp_id]
         pause = self._pause[exp_id]
         try:
-            fixture = runner.fixture_state()
+            staged_dir = self._stage_input_files(exp)
+            if staged_dir is not None:
+                # Özel yükleme yolu: girdi kullanıcının belgelerinden üretilir;
+                # etiket yalnız beyan edildiyse vardır (yoksa dürüst etiketsiz mod).
+                fixture = runner.custom_fixture_state(staged_dir, exp.get("expected_conflicts"))
+            else:
+                fixture = runner.fixture_state()
             exp["fixture"] = fixture
             if not fixture["integrity_verified"]:
                 raise RuntimeError("Benchmark fixture bütünlük doğrulaması başarısız (sha256 uyuşmuyor).")
             self.add_event(exp, None, "experiment.started", {"frameworks": len(exp["candidates"])})
-            for cid in list(exp["candidates"]):
-                if cancel.is_set():
-                    break
-                await self._run_candidate(exp, self.candidates[cid], fixture, cancel, pause)
+            # F-feature: 5 slotlu yuvarlanan zamanlayıcı. İlk 5 aday birlikte
+            # başlar; biten her aday slotunu anında kuyruktaki sonraki adaya
+            # devreder (10 framework ≈ 2 dalga, ama kesin tur beklemesi yok).
+            concurrency = max(1, min(10, int(exp.get("concurrency") or 5)))
+            semaphore = asyncio.Semaphore(concurrency)
+
+            async def _slotted(cid: str) -> None:
+                async with semaphore:
+                    if cancel.is_set():
+                        return
+                    await self._run_candidate(exp, self.candidates[cid], fixture, cancel, pause)
+
+            def _on_candidate_error(cid: str, exc: BaseException) -> None:
+                # Tek adayın beklenmeyen hatası deneyi düşürmez; aday başarısız
+                # işaretlenir ve kayıt olaya yazılır (kalan adaylar çalışmayı sürdürür).
+                with self.lock:
+                    cand = self.candidates.get(cid)
+                    if cand is not None and cand["status"] in {"queued", "running"}:
+                        cand["status"] = "failed"
+                        cand["error"] = _mask_paths(f"{type(exc).__name__}: {exc}")
+                self.add_event(exp, cand["framework_id"] if cand else None, "run.scheduler_error", {
+                    "error": _mask_paths(f"{type(exc).__name__}: {exc}"),
+                })
+
+            results = await asyncio.gather(
+                *(_slotted(cid) for cid in list(exp["candidates"])),
+                return_exceptions=True,
+            )
+            for cid, outcome in zip(list(exp["candidates"]), results):
+                if isinstance(outcome, BaseException) and not isinstance(outcome, asyncio.CancelledError):
+                    _on_candidate_error(cid, outcome)
             with self.lock:
                 runner.normalize_scores([self.candidates[c] for c in exp["candidates"]])
                 if cancel.is_set():
@@ -769,6 +823,62 @@ class ArenaState:
             # writes happen off the lock and off the loop thread.
             await self._afinalize_terminal_offload(exp)
             self.save()
+
+    def _data_dir(self) -> Path:
+        return self.state_file.parent if self.state_file else Path("data")
+
+    def upload_root(self) -> Path:
+        """Yüklenen görev verisinin diskteki deposu: ``<data>/uploads``."""
+        return self._data_dir() / "uploads"
+
+    def _stage_input_files(self, exp: dict[str, Any]) -> Path | None:
+        """Deneyin yüklediği belgeleri ``data/experiments/<id>/input/*.txt`` altına kopyalar.
+
+        Iskeletler ``spec.input_ref``'in bulunduğu dizindeki kardeş ``*.txt``
+        dosyalarını okur; bu yüzden .md/.json/.csv yüklemeler .txt ikizine
+        normalize edilir (içerik değişmez, uzantı uyumlulaşır). Deney kaydındaki
+        yükleme anlık görüntüsü (id+sha256) diskteki depoyla doğrulanır.
+        """
+        uploads = exp.get("uploads") or []
+        if not uploads:
+            return None
+        input_dir = self._data_dir() / "experiments" / exp["id"] / "input"
+        input_dir.mkdir(parents=True, exist_ok=True)
+        staged = 0
+        for record in uploads:
+            # Anlık görüntü (id+sha256) kanıt demetidir; disk yolu TAM kayıttan
+            # çözülür (görüntüde taşınmaz). Dosya içeriğinin sha256'sı anlık
+            # görüntüdekiyle doğrulanır — depo sonradan değiştirilmişse koşum
+            # açık bir hatayla durur, sessizce bayat veriyle çalışmaz.
+            stored = record.get("stored_path") or (self.uploads.get(record["id"]) or {}).get("stored_path")
+            if not stored:
+                raise RuntimeError(f"Yükleme kaydında disk yolu bulunamadı: {record['id']}")
+            source = Path(stored)
+            if not source.is_absolute():
+                source = self.upload_root() / source
+            text_bytes = source.read_bytes()
+            expected_hash = record.get("sha256")
+            if expected_hash and hashlib.sha256(text_bytes).hexdigest() != expected_hash:
+                raise RuntimeError(
+                    f"Yüklenen belge bütünlüğü bozulmuş (sha256 uyuşmuyor): {record['filename']}"
+                )
+            text = text_bytes.decode("utf-8")
+            stem = Path(record["filename"]).stem or "document"
+            target = input_dir / f"{stem}.txt"
+            target.write_text(text, encoding="utf-8", newline="\n")
+            staged += 1
+        if staged == 0:
+            raise RuntimeError("Yüklenen görev verisi staging aşamasında hiç belge üretmedi.")
+        return input_dir
+
+    def upload_path(self, record: dict[str, Any]) -> Path:
+        """Yükleme kaydının diskteki mutlak yolunu döndürür (merkezi çözümleme).
+
+        Göreli yollar her zaman ``upload_root()``'a bağlıdır — depo kökü
+        (testlerde monkeypatch edilebilen) tek doğruluk kaynağıdır.
+        """
+        path = Path(record["stored_path"])
+        return path if path.is_absolute() else self.upload_root() / path
 
     # ---------------------------------------------------------------- terminal offload
     # rev-2 gate finding: the main state file grew to 15 MB (~87% candidate records
@@ -945,7 +1055,18 @@ class ArenaState:
             if cancel.is_set():
                 break
             result = await asyncio.to_thread(
-                runner.run_worker, fw, exp["id"], cand["id"], repetition, on_event, cancel
+                runner.run_worker,
+                fw,
+                exp["id"],
+                cand["id"],
+                repetition,
+                on_event,
+                cancel,
+                # Özel yükleme yolu: girdi deneyin staged belgelerinden gelir.
+                fixture,
+                # Ajan zenginleştirmesi yapıldıysa ÇALIŞAN kod da zenginleştirilmiş
+                # metindir; referans iskelet durumunda diskten yüklenir (davranış aynı).
+                cand["code"] if cand.get("code_source") == "agent-refined" else None,
             )
             if result["error"] == "cancelled":
                 break
@@ -1003,10 +1124,20 @@ class ArenaState:
             # the repetitions, not the mean — a single scheduler hiccup no longer
             # dominates the field-relative speed score and flip-flops the winner.
             median_duration = statistics.median(durations)
+            # Etiketsiz koşumda (özel yükleme + beyan edilmemiş etiket) F1 None
+            # döner; ortalama da dürüstçe None kalır — sıfırla doldurulmaz.
+            f1_values = [r["score"].get("conflict_f1") for r in reps]
+            avg_f1 = sum(f1_values) / n if all(v is not None for v in f1_values) else None
+            precision_values = [r["score"].get("precision") for r in reps]
+            recall_values = [r["score"].get("recall") for r in reps]
+            precision_mean = (
+                sum(precision_values) / n if all(v is not None for v in precision_values) else None
+            )
+            recall_mean = sum(recall_values) / n if all(v is not None for v in recall_values) else None
             cand["measured"] = {
                 "repetitions": n,
                 "successes": successes,
-                "avg_f1": sum(r["score"]["conflict_f1"] for r in reps) / n,
+                "avg_f1": avg_f1,
                 "avg_duration_ms": sum(durations) / n,
                 "median_duration_ms": median_duration,
                 "avg_tokens": sum(r["tokens"] for r in reps) / n,
@@ -1026,10 +1157,11 @@ class ArenaState:
                 ],
             }
             cand["evaluation"] = {
+                "label_mode": last.get("label_mode"),
                 "schema_pass": all(r["score"]["schema_pass"] for r in reps),
-                "conflict_f1": round(cand["measured"]["avg_f1"], 4),
-                "precision": round(sum(r["score"]["precision"] for r in reps) / n, 4),
-                "recall": round(sum(r["score"]["recall"] for r in reps) / n, 4),
+                "conflict_f1": round(avg_f1, 4) if avg_f1 is not None else None,
+                "precision": round(precision_mean, 4) if precision_mean is not None else None,
+                "recall": round(recall_mean, 4) if recall_mean is not None else None,
                 "predicted_conflicts": last["predicted_conflicts"],
                 "labeled_conflicts": last["labeled_conflicts"],
                 "eligible": all(r["score"]["eligible"] for r in reps),

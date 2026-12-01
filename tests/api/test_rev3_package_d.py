@@ -47,7 +47,7 @@ def test_watchdog_timeout_does_not_poison_experiment_cancel(monkeypatch):
 
     fake_module = types.SimpleNamespace(run_hung_pipeline=hung_pipeline)
     monkeypatch.setattr(runner, "RunSpec", fast_watchdog_spec)
-    monkeypatch.setattr(runner, "_load_module", lambda fw: (fake_module, "run_hung_pipeline"))
+    monkeypatch.setattr(runner, "_load_module", lambda fw, source=None: (fake_module, "run_hung_pipeline"))
 
     experiment_cancel = threading.Event()
     result = runner.run_worker("langgraph", "exp_d1", "can_d1", 1, cancel_flag=experiment_cancel)
