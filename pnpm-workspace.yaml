@@ -3,5 +3,5 @@ packages:
   - "packages/contracts/typescript"
   - "packages/worker-sdk/typescript"
 
-onlyBuiltDependencies:
-  - esbuild
+allowBuilds:
+  esbuild: true

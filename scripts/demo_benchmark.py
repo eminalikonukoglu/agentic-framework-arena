@@ -1,18 +1,16 @@
-"""Runnable End-to-End Benchmark Orchestration Demo for Agentic Arena."""
+"""Exercise AFA's reference workers, ranking, and export with scripted inputs."""
 
 import asyncio
-from datetime import datetime, timezone
 import importlib.util
 import io
 from pathlib import Path
 import sys
 
 from arena_artifact_exporter.domain.exporter import ArtifactExporter
-from arena_contracts import CriterionPolicy, CriterionStatus, RunSpec, TaskSpec, UsageRecord, UsageSource
+from arena_contracts import CriterionPolicy, RunSpec
 from arena_evaluation.domain.evaluator import EvaluationEngine
 from arena_gateway.domain.budget import TokenBudgetManager
 from arena_gateway.domain.policy import PolicyEngine
-from arena_gateway.domain.usage_ledger import UsageLedger
 from arena_kernel.hashing import canonical_json_hash
 from arena_kernel.ids import generate_id
 from arena_recommendation.domain.ranking import CandidateBenchmarkData, RankingEngine
@@ -48,7 +46,8 @@ def print_banner(text: str) -> None:
 
 
 async def main() -> None:
-    print_banner("AGENTIC ARENA — 10 FRAMEWORK BENCHMARK DEMO")
+    print_banner("AFA — REFERENCE SIMULATION DEMO")
+    print("Token counts, criterion inputs, and ranking scores are scripted demo data.")
 
     # Step 1: TaskSpec & Approval
     print("[1/6] TaskSpec Oluşturuluyor ve Kanonik RFC 8785 Hash ile Kilitleniyor...")
@@ -64,18 +63,18 @@ async def main() -> None:
 
     # Step 2: Model Gateway & Policy Lock
     print("\n[2/6] Model Gateway ve Bütçe Denetimi (ADR-003, AC03)...")
-    policy = PolicyEngine(locked_model_id="gemini-1.5-pro", locked_connection_ref="conn-user-01")
-    policy.enforce_model_lock("gemini-1.5-pro")
-    print("  ✓ Model Kilidi: gemini-1.5-pro (Gizli fallback yok, model override 403 ile engellenir)")
+    model_id = "mock-agent-model"
+    policy = PolicyEngine(locked_model_id=model_id, locked_connection_ref="conn-demo")
+    policy.enforce_model_lock(model_id)
+    print(f"  ✓ Demo model lock: {model_id}")
 
     budget_mgr = TokenBudgetManager()
     budget_mgr.set_budget("benchmark_exp", limit_tokens=500000)
     remaining = await budget_mgr.reserve("benchmark_exp", requested_tokens=50000)
     print(f"  ✓ Token Bütçe Rezervasyonu: 50.000 token ayrıldı. Kalan: {remaining}")
 
-    # Step 3: Run all 10 frameworks
-    print("\n[3/6] On Framework Üzerinde Native Çalıştırma (WorkerProtocol stdio JSONL)...")
-    ledger = UsageLedger()
+    print("\n[3/6] Running reference workers with the bundled fixture...")
+    scripted_tokens = 0
     eval_engine = EvaluationEngine()
     candidates_results = []
 
@@ -100,20 +99,11 @@ async def main() -> None:
         sys.stdout = io.StringIO()
         try:
             fn = getattr(mod, entrypoint_name)
-            output = fn(spec, protocol)
+            fn(spec, protocol)
         finally:
             sys.stdout = old_stdout
 
-        # Record physical request in ledger (AC12)
-        usage = UsageRecord(
-            prompt_tokens=450 + (len(fw_id) * 10),
-            completion_tokens=220,
-            total_tokens=670 + (len(fw_id) * 10),
-            reasoning_tokens=40,
-            cached_prompt_tokens=100,
-            usage_source=UsageSource.PROVIDER_REPORTED,
-        )
-        ledger.record_request(spec.run_id, "benchmark", "gemini-1.5-pro", usage)
+        scripted_tokens += 670 + (len(fw_id) * 10)
 
         # Evaluate Hard Criteria (schema valid & conflict f1 >= 0.90)
         c1 = eval_engine.evaluate_criterion("valid_schema", CriterionPolicy.REQUIRED, True, True, "json_schema")
@@ -137,13 +127,9 @@ async def main() -> None:
                 reliability_score=reliability,
             )
         )
-        print(f"  ✓ [{fw_id:<14}] Tamamlandı | Çıktı: Doğrulandı | Hard Gate: GEÇTİ")
+        print(f"  ✓ [{fw_id:<14}] Reference worker returned | Scripted gates passed: {is_eligible}")
 
-    # Step 4: Settle Budget & Ledger Totals
-    print("\n[4/6] Kanonik Usage Ledger Mutabakatı (AC12)...")
-    total_ledger_tokens = sum(r.total_tokens for r in ledger._records)
-    print(f"  ✓ Toplam Fiziksel Token Tüketimi: {total_ledger_tokens} tokens")
-    print(f"  ✓ Ölçüm Kaynağı: {UsageSource.PROVIDER_REPORTED} (Çift sayım yok)")
+    print(f"\n[4/6] Scripted token total: {scripted_tokens}")
 
     # Step 5: Ranking with ADR-007
     print("\n[5/6] ADR-007 Öncelikli Sıralama ve Öneri Motoru...")
@@ -151,7 +137,7 @@ async def main() -> None:
     weights = {"quality": 40.0, "speed": 25.0, "token": 20.0, "reliability": 15.0}
     ranked = ranking.rank_candidates(candidates_results, weights=weights)
 
-    print(f"  Kazanan: ★ {ranked['winner'].upper()} ★")
+    print(f"  Top candidate for scripted inputs: {ranked['winner']}")
     print(f"\n  {'SIRA':<6} {'FRAMEWORK':<18} {'SKOR':<8} {'KALİTE':<8} {'HIZ':<8} {'TOKEN':<8} {'GÜVENİLİRLİK'}")
     print("  " + "-" * 72)
     for idx, c in enumerate(ranked["ranked"], 1):
@@ -162,12 +148,16 @@ async def main() -> None:
     print("\n[6/6] ADR-009 Bağımsız Proje Dışa Aktarımı (Secret-Free Export)...")
     exporter = ArtifactExporter()
     winner_fw = ranked["winner"]
-    sample_clean_code = f"# Native pipeline code for {winner_fw}\ndef main(): print('Running {winner_fw}')\nif __name__ == '__main__': main()"
+    sample_clean_code = (
+        f"# Reference demo export for {winner_fw}\n"
+        f"def main(): print('Reference simulation for {winner_fw}')\n"
+        "if __name__ == '__main__': main()\n"
+    )
     export_files = exporter.export_project(winner_fw, sample_clean_code, f"arena-export-{winner_fw}")
     print(f"  ✓ Paket Dosyaları Üretildi: {', '.join(export_files.keys())}")
     print("  ✓ Güvenlik Taraması: HİÇBİR gizli anahtar veya Arena platform token'ı içermez.")
 
-    print_banner("DEMO BAŞARIYLA TAMAMLANDI (TÜM ADIMLAR DOĞRULANDI)")
+    print_banner("REFERENCE SIMULATION DEMO COMPLETE")
 
 
 if __name__ == "__main__":

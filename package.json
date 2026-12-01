@@ -7,7 +7,7 @@
     "lint": "eslint .",
     "format": "prettier --check .",
     "format:write": "prettier --write .",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -p apps/web/tsconfig.json --noEmit && tsc -p packages/contracts/typescript/tsconfig.json --noEmit",
     "build": "pnpm -r run build",
     "test": "pnpm -r run test",
     "check:modal-guards": "node scripts/check-modal-guards.mjs"
@@ -18,10 +18,5 @@
     "globals": "^15.15.0",
     "prettier": "^3.5.0",
     "typescript": "^5.8.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }

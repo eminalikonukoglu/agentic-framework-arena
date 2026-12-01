@@ -1,41 +1,32 @@
-# Agentic Framework Arena
+# AFA — Agentic Framework Arena
 
-![Agentic Framework Arena — one task, ten frameworks, one winner](images/AFA-10-GitHub-Visuals/01-architecture.png)
+AFA is an open-source workbench for comparing agent workflow designs on your own task. Review the results against your criteria and export a selected workflow.
 
-> **One task. One model. Ten frameworks. Measurable results.**
+[Try the offline demo](#quick-start-windows) · [Framework catalog](#framework-catalog) · [Contribute](CONTRIBUTING.md)
 
-Agentic Framework Arena is an open-source platform that builds independent, native
-pipelines for *your own task* on ten agentic frameworks, runs them against the same
-model under equal conditions, measures the results, and recommends the best framework
-with evidence — not marketing.
+**Current status.** The ten catalog entries run as reference worker simulations. The offline demo uses a deterministic mock model. A provider key enables real LLM calls while orchestration still uses reference workers. Native SDK integrations and worker isolation are planned in [ADR-0004](docs/adr/0004-runtime-isolation-versioned-oci.md).
 
-> **Honesty note (read before benchmarking):** Runs in this repo execute a
-> *reference worker simulation* (`runtimes/*/skeleton`), not the real upstream
-> framework SDKs. Manifest `capabilities` are therefore `declared` (taken from
-> upstream documentation), not `verified` on this platform; every manifest marks
-> this with `simulation: reference-worker` and `implementation: embedded-sim`.
-> Real per-framework SDK integration remains future work under ADR-004.
+![Concept diagram of the AFA workflow](images/AFA-10-GitHub-Visuals/01-architecture.png)
+
+*Concept artwork illustrating the intended workflow.*
 
 ## How it works
 
 1. The task is described in natural language (or imported); ambiguities are resolved
    with clarifying questions and locked into an approved task spec.
-2. For each framework, an independent worker is generated using that framework's
-   native primitives, tested, and frozen.
+2. The experiment prepares a reference worker for each selected catalog entry.
 3. All candidates run with the same model, data, tools, and budget.
 4. Quality, latency, tokens, and reliability are measured; candidates that pass the
    hard criteria are ranked with the user's weights.
-5. The winning pipeline is exported as a secret-free, platform-independent project.
+5. The selected workflow can be exported as a standalone project.
 
 ### Guiding rules
 
 - **Single repo** — upstream framework repos are not cloned into the workspace.
 - **One API key, one model** — planning, code generation, all pipelines, and
   evaluation hit the same model; no hidden fallbacks.
-- **Native comparison only** — every framework solves the task with its own
-  orchestration primitives.
-- **No measurement, no claim** — missing or estimated metrics are labeled; a winner
-  is never declared without evidence.
+- **Metric provenance** — reference-worker scores describe the selected
+  simulation. Catalog capability declarations describe upstream frameworks.
 
 ## Architecture
 
@@ -68,18 +59,17 @@ The control plane never imports framework code; framework code lives only under
 ## Quick start (Windows)
 
 Prerequisites: **Python 3.12+** (a real interpreter — not the Microsoft Store stub),
-**Node 18+**, and [uv](https://docs.astral.sh/uv/).
+**Node 24**, and [uv](https://docs.astral.sh/uv/).
 
 ```bat
 :: 1) Install dependencies (uv creates .venv from uv.lock; web deps via pnpm)
 pip install uv
-python -m uv sync
-npx pnpm install
+python -m uv sync --locked
+npx --yes pnpm@12.23.0 install --frozen-lockfile
 
 :: 2) Configuration
 copy .env.example .env
-::    Fill ARENA_PROVIDER_API_KEY and the ARENA_DESIGN_* block in your local .env
-::    (never commit it — .env is gitignored).
+::    Leave ARENA_PROVIDER_API_KEY and ARENA_DESIGN_API_KEY empty for the offline demo.
 
 :: 3) Run — the script verifies dependencies and waits for API health first
 run_system.bat
@@ -91,6 +81,10 @@ on `http://localhost:8080` and the web UI on `http://localhost:3000`, **waits fo
 `/healthz` to answer 200**, and only then opens the browser. If the API never turns
 healthy you get an error banner pointing at `logs\api.log` instead of a
 false-success message.
+
+In the web UI, open **Task Pipeline**, choose **Load Demo Task**, and follow the
+task approval and execution steps. The demo exercises the workflow from sample
+documents to comparison and export. Results describe the reference simulation.
 
 Key environment variables (see [.env.example](.env.example) for the full list;
 put real values in your local `.env`, never in the repo):
@@ -110,8 +104,9 @@ docker compose --profile core up -d --build
 # API: http://localhost:8000 - Web UI: http://localhost:3000
 ```
 
-This starts PostgreSQL, the API, the web UI, and an OTel collector. The sandbox
-network has zero internet egress (ADR-004).
+This starts PostgreSQL, the API, the web UI, and an OTel collector. Reference
+workers execute inside the API process. The sandbox network in Compose is
+reserved for the planned worker isolation in ADR-0004.
 
 ## Model gateway: transports & token counting
 
@@ -149,7 +144,9 @@ Other useful commands: `make lint` (ruff + mypy), `make format`, `make contracts
 
 ![Framework race — who builds the best agent pipeline?](images/AFA-10-GitHub-Visuals/02-framework-race.png)
 
-| Framework | Runtime | Native paradigm |
+*Concept artwork for the ten-entry catalog.*
+
+| Framework | Upstream language | Upstream paradigm |
 |---|---|---|
 | [LangGraph](https://github.com/langchain-ai/langgraph) | Python | State / graph |
 | [Google ADK](https://github.com/google/adk-python) | Python | Hierarchical agents / workflow |
@@ -164,11 +161,13 @@ Other useful commands: `make lint` (ruff + mypy), `make format`, `make contracts
 
 ## Visual tour
 
-| Live comparison — the same task across all ten frameworks, in real time | Benchmark lab — controlled, repeatable evaluation |
+These concept images show illustrative scores, timing, and costs.
+
+| Live comparison concept | Benchmark lab concept |
 |---|---|
 | ![Live comparison](images/AFA-10-GitHub-Visuals/04-live-comparison.png) | ![Benchmark lab](images/AFA-10-GitHub-Visuals/07-benchmark-lab.png) |
 
-| From comparison to recommendation — evidence-based winner selection |
+| Recommendation and export concept |
 |---|
 | ![From comparison to recommendation](images/AFA-10-GitHub-Visuals/09-recommendation.png) |
 

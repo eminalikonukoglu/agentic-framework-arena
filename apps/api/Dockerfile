@@ -10,6 +10,9 @@ COPY pyproject.toml .
 COPY packages/ packages/
 COPY services/ services/
 COPY apps/api/ apps/api/
+COPY runtimes/ runtimes/
+COPY registry/ registry/
+COPY benchmarks/ benchmarks/
 
 RUN pip install --no-cache-dir \
     fastapi \
@@ -19,11 +22,12 @@ RUN pip install --no-cache-dir \
     httpx \
     pyyaml \
     structlog \
+    cryptography \
     tiktoken \
     sqlalchemy \
     psycopg[binary]
 
-ENV PYTHONPATH="/app/packages/kernel/src:/app/packages/contracts/python/src:/app/packages/worker-sdk/python/src:/app/packages/shared-tool-sdk/src:/app/services/experiment_controller/src:/app/services/model_gateway/src:/app/services/builder/src:/app/services/evaluation/src:/app/services/recommendation/src:/app/services/artifact_exporter/src:/app/apps/api/src"
+ENV PYTHONPATH="/app/packages/kernel/src:/app/packages/contracts/python/src:/app/packages/worker-sdk/python/src:/app/packages/shared-tool-sdk/src:/app/services/experiment_controller/src:/app/services/model_gateway/src:/app/services/builder/src:/app/services/tool_broker/src:/app/services/telemetry/src:/app/services/evaluation/src:/app/services/recommendation/src:/app/services/artifact_exporter/src:/app/apps/api/src"
 
 EXPOSE 8000
 

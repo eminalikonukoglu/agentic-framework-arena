@@ -1,0 +1,9 @@
+**/node_modules
+**/dist
+**/__pycache__
+**/*.tsbuildinfo
+.git
+.venv
+.env
+logs
+data
