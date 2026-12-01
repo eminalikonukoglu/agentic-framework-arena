@@ -127,7 +127,7 @@ def test_export_is_standalone_and_runnable(client: TestClient, fmt: str, tmp_pat
 
 
 def test_pause_resume_cancel(client: TestClient) -> None:
-    exp_id = _create_experiment(client, repetitions=10)
+    exp_id = _create_experiment(client, frameworks=["langgraph", "crewai"], repetitions=10)
     client.post(f"/v1/experiments/{exp_id}/build")
     assert client.post(f"/v1/experiments/{exp_id}/pause").status_code == 409
     client.post(f"/v1/experiments/{exp_id}/run")
