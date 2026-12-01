@@ -85,6 +85,14 @@ def test_full_flow(client: TestClient) -> None:
 
     comparison = client.get(f"/v1/experiments/{exp_id}/comparison").json()
     assert len(comparison["comparisons"]) == 10
+    assert comparison["execution"] == "reference_worker"
+    assert all(len(row["measured"]["runs"]) == 2 for row in comparison["comparisons"])
+    assert all(run["usage_source"] == "measured" for row in comparison["comparisons"] for run in row["measured"]["runs"])
+    report = client.get(f"/v1/experiments/{exp_id}/report.md")
+    assert report.status_code == 200
+    assert report.headers["content-type"].startswith("text/markdown")
+    assert "reference worker simulation" in report.text
+    assert "## Repetitions" in report.text
 
     ranking = client.post(f"/v1/experiments/{exp_id}/rankings", json={}).json()
     assert ranking["status"] == "RECOMMENDED"

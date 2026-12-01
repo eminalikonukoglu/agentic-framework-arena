@@ -974,7 +974,16 @@ class ArenaState:
             usage_totals["requests"] += ledger_usage["requests_count"]
             if ledger_usage["requests_count"]:
                 usage_sources.add(ledger_usage["usage_source"])
-            reps.append({"ok": ok, "score": score, "tokens": tokens, "duration_ms": result["duration_ms"], "error": rep_error})
+            reps.append({
+                "repetition": repetition,
+                "ok": ok,
+                "score": score,
+                "tokens": tokens,
+                "duration_ms": result["duration_ms"],
+                "error": rep_error,
+                "usage_source": ledger_usage["usage_source"] if ledger_usage["requests_count"] else "none",
+                "requests": ledger_usage["requests_count"],
+            })
             if repetition == 1:
                 all_events = result["events"]
             with self.lock:
@@ -1001,6 +1010,20 @@ class ArenaState:
                 "avg_duration_ms": sum(durations) / n,
                 "median_duration_ms": median_duration,
                 "avg_tokens": sum(r["tokens"] for r in reps) / n,
+                "successful_median_duration_ms": statistics.median(
+                    r["duration_ms"] for r in reps if r["ok"]
+                ) if successes else None,
+                "runs": [
+                    {
+                        "repetition": r["repetition"],
+                        "execution_ok": r["ok"],
+                        "acceptance_passed": r["ok"] and r["score"]["eligible"],
+                        "duration_ms": round(r["duration_ms"], 3),
+                        "tokens": r["tokens"] if r["requests"] else None,
+                        "usage_source": r["usage_source"],
+                    }
+                    for r in reps
+                ],
             }
             cand["evaluation"] = {
                 "schema_pass": all(r["score"]["schema_pass"] for r in reps),

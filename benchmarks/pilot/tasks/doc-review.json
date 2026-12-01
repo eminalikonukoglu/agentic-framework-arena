@@ -1,0 +1,11 @@
+{
+  "id": "doc-review",
+  "title": "Contract conflict classification",
+  "instruction": "Return a JSON object with fields delivery_conflict and budget_conflict. Each value must be a boolean. Compare the signed contract and revision.",
+  "input": {
+    "signed_contract": "Delivery date 2027-01-15. Budget ceiling USD 100000.",
+    "revision": "Delivery date 2027-02-28. Budget ceiling USD 120000."
+  },
+  "expected": {"delivery_conflict": true, "budget_conflict": true},
+  "mock_output": {"delivery_conflict": true, "budget_conflict": true}
+}

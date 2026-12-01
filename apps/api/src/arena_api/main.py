@@ -837,6 +837,7 @@ def create_app() -> FastAPI:
                 "metrics": can["metrics"],
                 "evaluation": can["evaluation"],
                 "usage": can["usage"],
+                "measured": can.get("measured"),
                 "duration_ms": can.get("duration_ms"),
                 "telemetry": can["telemetry"],
             })
@@ -846,10 +847,60 @@ def create_app() -> FastAPI:
             "objective": exp.get("objective", ""),
             "threshold": exp["threshold"],
             "repetitions": exp["repetitions"],
+            "execution": "reference_worker",
             "fixture": exp.get("fixture"),
             "usage_totals": state.usage_totals_for(exp),
             "comparisons": comparisons,
         }
+
+    @app.get("/v1/experiments/{exp_id}/report.md")
+    async def download_experiment_report(exp_id: str) -> Response:
+        comparison = await get_experiment_comparison(exp_id)
+        lines = [
+            "# AFA reference experiment",
+            "",
+            "Execution mode: reference worker simulation.",
+            "",
+            f"Planned repetitions per framework: {comparison['repetitions']}",
+            "",
+            "| Framework | Status | Successful executions / attempted | Median ms (successful) | Token source |",
+            "| --- | --- | --- | --- | --- |",
+        ]
+        for row in comparison["comparisons"]:
+            measured = row["measured"] or {}
+            usage = row["usage"] or {}
+            count = measured.get("repetitions")
+            successes = f"{measured['successes']}/{count}" if count else "–"
+            median = measured.get("successful_median_duration_ms")
+            median_display = f"{median:.3f}" if median is not None else "–"
+            lines.append(
+                f"| {row['framework_id']} | {row['status']} | {successes} | "
+                f"{median_display} | {usage.get('source', 'none')} |"
+            )
+        runs = [
+            (row["framework_id"], run)
+            for row in comparison["comparisons"]
+            for run in (row["measured"] or {}).get("runs", [])
+        ]
+        if runs:
+            lines.extend([
+                "", "## Repetitions", "",
+                "| Framework | Run | Execution | Acceptance | Wall-clock ms | Tokens | Source |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
+            ])
+            for framework, run in runs:
+                execution = "OK" if run["execution_ok"] else "Failed"
+                acceptance = "Pass" if run["acceptance_passed"] else "Fail"
+                tokens = run["tokens"] if run["tokens"] is not None else "–"
+                lines.append(
+                    f"| {framework} | {run['repetition']} | {execution} | {acceptance} | "
+                    f"{run['duration_ms']:.3f} | {tokens} | {run['usage_source']} |"
+                )
+        return Response(
+            "\n".join(lines) + "\n",
+            media_type="text/markdown",
+            headers={"Content-Disposition": 'attachment; filename="afa-comparison.md"'},
+        )
 
     @app.post("/v1/experiments/{exp_id}/rankings")
     async def calculate_rankings(exp_id: str, req: RankingRequest) -> dict[str, Any]:

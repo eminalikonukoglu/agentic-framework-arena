@@ -1,0 +1,1165 @@
+{
+  "schema_version": 1,
+  "campaign_id": "exp_01M8RWWDVZN9N945RVERDXRPZM",
+  "generated_at": "2026-12-01T13:32:08.321276+00:00",
+  "source_commit": null,
+  "source_dirty": null,
+  "lock_sha256": "44cab199d12cee17140af4d4a77e619df1bd061a3e8d90bcf1e62158beddaf1f",
+  "python": "3.12.16",
+  "platform": "Linux-6.18.33.2-microsoft-standard-WSL2-x86_64-with-glibc2.41",
+  "execution": "native_sdk",
+  "model_mode": "scripted_mock",
+  "model": "scripted-fixture-model",
+  "provider_transport": null,
+  "max_model_calls_per_run": 2,
+  "framework_versions": {
+    "langgraph": "1.0.5",
+    "google-adk": "1.20.0"
+  },
+  "repetitions": 3,
+  "execution_order": "alternating_each_repetition",
+  "timing_scope": "SDK graph or session setup and execution, after SDK imports",
+  "tasks": [
+    {
+      "id": "doc-review",
+      "title": "Contract conflict classification",
+      "sha256": "777b9d5eb98765225d49fae283f810645100620e20731d04e15feb6aa3792a10"
+    },
+    {
+      "id": "order-lookup",
+      "title": "Order lookup with a read-only tool",
+      "sha256": "46feae26fc5156775bce4a835b875d0a58c48e23ebc4dcebaa0be0bc0f9ba203"
+    },
+    {
+      "id": "invoice-json",
+      "title": "Structured invoice extraction",
+      "sha256": "a2b5a77462c59044a9a9ab72fe4f498fc63cd3b238d12c5c83b1aa437a986b60"
+    }
+  ],
+  "summary": [
+    {
+      "task_id": "doc-review",
+      "framework": "langgraph",
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "median_latency_ms": 29.887,
+      "latency_range_ms": [
+        6.56,
+        124.613
+      ],
+      "median_tokens": null,
+      "token_sample_count": 0,
+      "usage_sources": [
+        "mock_no_provider"
+      ]
+    },
+    {
+      "task_id": "doc-review",
+      "framework": "google-adk",
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "median_latency_ms": 4.656,
+      "latency_range_ms": [
+        3.505,
+        6.967
+      ],
+      "median_tokens": null,
+      "token_sample_count": 0,
+      "usage_sources": [
+        "mock_no_provider"
+      ]
+    },
+    {
+      "task_id": "order-lookup",
+      "framework": "langgraph",
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "median_latency_ms": 8.611,
+      "latency_range_ms": [
+        7.37,
+        9.767
+      ],
+      "median_tokens": null,
+      "token_sample_count": 0,
+      "usage_sources": [
+        "mock_no_provider"
+      ]
+    },
+    {
+      "task_id": "order-lookup",
+      "framework": "google-adk",
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "median_latency_ms": 4.272,
+      "latency_range_ms": [
+        3.618,
+        4.552
+      ],
+      "median_tokens": null,
+      "token_sample_count": 0,
+      "usage_sources": [
+        "mock_no_provider"
+      ]
+    },
+    {
+      "task_id": "invoice-json",
+      "framework": "langgraph",
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "median_latency_ms": 14.025,
+      "latency_range_ms": [
+        10.857,
+        123.001
+      ],
+      "median_tokens": null,
+      "token_sample_count": 0,
+      "usage_sources": [
+        "mock_no_provider"
+      ]
+    },
+    {
+      "task_id": "invoice-json",
+      "framework": "google-adk",
+      "attempted": 3,
+      "passed": 3,
+      "failed": 0,
+      "median_latency_ms": 6.412,
+      "latency_range_ms": [
+        5.01,
+        10.171
+      ],
+      "median_tokens": null,
+      "token_sample_count": 0,
+      "usage_sources": [
+        "mock_no_provider"
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "run_01M8RWWDW096S1BZE0V4B5NVJW",
+      "task_id": "doc-review",
+      "framework": "langgraph",
+      "repetition": 1,
+      "passed": true,
+      "latency_ms": 29.887,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_delivery_conflict": true,
+        "field_budget_conflict": true
+      },
+      "error": null,
+      "output": {
+        "delivery_conflict": true,
+        "budget_conflict": true
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWDWYZK2YR2NRXHN8KD8G",
+      "task_id": "doc-review",
+      "framework": "google-adk",
+      "repetition": 1,
+      "passed": true,
+      "latency_ms": 6.967,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_delivery_conflict": true,
+        "field_budget_conflict": true
+      },
+      "error": null,
+      "output": {
+        "delivery_conflict": true,
+        "budget_conflict": true
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWDX501H2ZDGMQCBTY6MC",
+      "task_id": "doc-review",
+      "framework": "google-adk",
+      "repetition": 2,
+      "passed": true,
+      "latency_ms": 4.656,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_delivery_conflict": true,
+        "field_budget_conflict": true
+      },
+      "error": null,
+      "output": {
+        "delivery_conflict": true,
+        "budget_conflict": true
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWDXAZ6S27S6BE8S2NT4K",
+      "task_id": "doc-review",
+      "framework": "langgraph",
+      "repetition": 2,
+      "passed": true,
+      "latency_ms": 124.613,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_delivery_conflict": true,
+        "field_budget_conflict": true
+      },
+      "error": null,
+      "output": {
+        "delivery_conflict": true,
+        "budget_conflict": true
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE16W2GN741ZEXNC0QP5",
+      "task_id": "doc-review",
+      "framework": "langgraph",
+      "repetition": 3,
+      "passed": true,
+      "latency_ms": 6.56,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_delivery_conflict": true,
+        "field_budget_conflict": true
+      },
+      "error": null,
+      "output": {
+        "delivery_conflict": true,
+        "budget_conflict": true
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE1D6NNXTRV8HAP7HP6E",
+      "task_id": "doc-review",
+      "framework": "google-adk",
+      "repetition": 3,
+      "passed": true,
+      "latency_ms": 3.505,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_delivery_conflict": true,
+        "field_budget_conflict": true
+      },
+      "error": null,
+      "output": {
+        "delivery_conflict": true,
+        "budget_conflict": true
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE1G7Q89286HV9N02JSZ",
+      "task_id": "order-lookup",
+      "framework": "langgraph",
+      "repetition": 1,
+      "passed": true,
+      "latency_ms": 8.611,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_order_id": true,
+        "field_status": true,
+        "field_delivery_days": true
+      },
+      "error": null,
+      "output": {
+        "order_id": "AFA-103",
+        "status": "in_transit",
+        "delivery_days": 2
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_select_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "tool.completed",
+          "tool": "lookup_order"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE1S730H41RVGDAQ9TPJ",
+      "task_id": "order-lookup",
+      "framework": "google-adk",
+      "repetition": 1,
+      "passed": true,
+      "latency_ms": 4.552,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_order_id": true,
+        "field_status": true,
+        "field_delivery_days": true
+      },
+      "error": null,
+      "output": {
+        "order_id": "AFA-103",
+        "status": "in_transit",
+        "delivery_days": 2
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_select_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "tool.completed",
+          "tool": "lookup_order"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE1YMVWHSTTPYBZ25XZ9",
+      "task_id": "order-lookup",
+      "framework": "google-adk",
+      "repetition": 2,
+      "passed": true,
+      "latency_ms": 3.618,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_order_id": true,
+        "field_status": true,
+        "field_delivery_days": true
+      },
+      "error": null,
+      "output": {
+        "order_id": "AFA-103",
+        "status": "in_transit",
+        "delivery_days": 2
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_select_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "tool.completed",
+          "tool": "lookup_order"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE21NGJCPPMEFNKC9DE1",
+      "task_id": "order-lookup",
+      "framework": "langgraph",
+      "repetition": 2,
+      "passed": true,
+      "latency_ms": 9.767,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_order_id": true,
+        "field_status": true,
+        "field_delivery_days": true
+      },
+      "error": null,
+      "output": {
+        "order_id": "AFA-103",
+        "status": "in_transit",
+        "delivery_days": 2
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_select_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "tool.completed",
+          "tool": "lookup_order"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE2BF7TFXZPN7QQJMS5P",
+      "task_id": "order-lookup",
+      "framework": "langgraph",
+      "repetition": 3,
+      "passed": true,
+      "latency_ms": 7.37,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_order_id": true,
+        "field_status": true,
+        "field_delivery_days": true
+      },
+      "error": null,
+      "output": {
+        "order_id": "AFA-103",
+        "status": "in_transit",
+        "delivery_days": 2
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_select_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "tool.completed",
+          "tool": "lookup_order"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE2J2PYHBY3DPC8Z5JTX",
+      "task_id": "order-lookup",
+      "framework": "google-adk",
+      "repetition": 3,
+      "passed": true,
+      "latency_ms": 4.272,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_order_id": true,
+        "field_status": true,
+        "field_delivery_days": true
+      },
+      "error": null,
+      "output": {
+        "order_id": "AFA-103",
+        "status": "in_transit",
+        "delivery_days": 2
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_select_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "tool.completed",
+          "tool": "lookup_order"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE2QGTZW2G2YJ7JYYTBP",
+      "task_id": "invoice-json",
+      "framework": "langgraph",
+      "repetition": 1,
+      "passed": true,
+      "latency_ms": 123.001,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_invoice_id": true,
+        "field_currency": true,
+        "field_subtotal_cents": true,
+        "field_tax_cents": true
+      },
+      "error": null,
+      "output": {
+        "invoice_id": "INV-042",
+        "currency": "EUR",
+        "subtotal_cents": 6150,
+        "tax_cents": 1230
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE6JTXHAR6T0NSJ7WJFV",
+      "task_id": "invoice-json",
+      "framework": "google-adk",
+      "repetition": 1,
+      "passed": true,
+      "latency_ms": 5.01,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_invoice_id": true,
+        "field_currency": true,
+        "field_subtotal_cents": true,
+        "field_tax_cents": true
+      },
+      "error": null,
+      "output": {
+        "invoice_id": "INV-042",
+        "currency": "EUR",
+        "subtotal_cents": 6150,
+        "tax_cents": 1230
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE6QGR2BFBY327R6J9BR",
+      "task_id": "invoice-json",
+      "framework": "google-adk",
+      "repetition": 2,
+      "passed": true,
+      "latency_ms": 6.412,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_invoice_id": true,
+        "field_currency": true,
+        "field_subtotal_cents": true,
+        "field_tax_cents": true
+      },
+      "error": null,
+      "output": {
+        "invoice_id": "INV-042",
+        "currency": "EUR",
+        "subtotal_cents": 6150,
+        "tax_cents": 1230
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE6XX14P2C3W47GGD9WN",
+      "task_id": "invoice-json",
+      "framework": "langgraph",
+      "repetition": 2,
+      "passed": true,
+      "latency_ms": 10.857,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_invoice_id": true,
+        "field_currency": true,
+        "field_subtotal_cents": true,
+        "field_tax_cents": true
+      },
+      "error": null,
+      "output": {
+        "invoice_id": "INV-042",
+        "currency": "EUR",
+        "subtotal_cents": 6150,
+        "tax_cents": 1230
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE78DPE74YCGCAVB1PV5",
+      "task_id": "invoice-json",
+      "framework": "langgraph",
+      "repetition": 3,
+      "passed": true,
+      "latency_ms": 14.025,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_invoice_id": true,
+        "field_currency": true,
+        "field_subtotal_cents": true,
+        "field_tax_cents": true
+      },
+      "error": null,
+      "output": {
+        "invoice_id": "INV-042",
+        "currency": "EUR",
+        "subtotal_cents": 6150,
+        "tax_cents": 1230
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    },
+    {
+      "run_id": "run_01M8RWWE7P4ZRDWS8H2FEDGXP0",
+      "task_id": "invoice-json",
+      "framework": "google-adk",
+      "repetition": 3,
+      "passed": true,
+      "latency_ms": 10.171,
+      "latency_source": "wall_clock",
+      "usage": null,
+      "usage_source": "mock_no_provider",
+      "checks": {
+        "exact_fields": true,
+        "tool_policy": true,
+        "field_invoice_id": true,
+        "field_currency": true,
+        "field_subtotal_cents": true,
+        "field_tax_cents": true
+      },
+      "error": null,
+      "output": {
+        "invoice_id": "INV-042",
+        "currency": "EUR",
+        "subtotal_cents": 6150,
+        "tax_cents": 1230
+      },
+      "trace": [
+        {
+          "type": "node.start",
+          "node": "decide"
+        },
+        {
+          "type": "node.finish",
+          "node": "decide"
+        },
+        {
+          "type": "node.start",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.finish",
+          "node": "read_tool"
+        },
+        {
+          "type": "node.start",
+          "node": "answer"
+        },
+        {
+          "type": "mock.response",
+          "step": "pilot_answer"
+        },
+        {
+          "type": "node.finish",
+          "node": "answer"
+        }
+      ]
+    }
+  ]
+}

@@ -137,6 +137,19 @@ export interface Candidate {
     note: string;
   } | null;
   duration_ms?: number;
+  measured?: {
+    repetitions: number;
+    successes: number;
+    successful_median_duration_ms?: number | null;
+    runs?: {
+      repetition: number;
+      execution_ok: boolean;
+      acceptance_passed: boolean;
+      duration_ms: number;
+      tokens: number | null;
+      usage_source: string;
+    }[];
+  } | null;
   progress: { repetitions_done: number; repetitions_total: number };
   telemetry: { agents: string[]; links: TelemetryLink[] };
   event_count: number;
