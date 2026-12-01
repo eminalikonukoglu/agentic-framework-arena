@@ -1,4 +1,21 @@
-# ADR 0007: Kullanıcı ağırlıklı sıralamadan önce hard kabul kapıları
+# ADR 0007: Hard acceptance gates before user-weighted ranking
+
+## Status
+Accepted
+
+## Context
+Declaring a candidate that fails its tests or exceeds its budget as the winner based on weighted scores is misleading.
+
+## Decision
+Evaluation is two-stage: (1) Hard gates (passing all acceptance tests, not exceeding the budget, not violating security). (2) Among the candidates that pass the hard gates, ranking by the user's quality/speed/cost weights (soft ranking). A candidate that fails a hard gate cannot be the winner.
+
+## Consequences
+- **Positive:** Non-working or rule-violating candidates are eliminated; a trustworthy recommendation is provided.
+- **Negative:** If all candidates are eliminated, no winner can be selected (`NO_ELIGIBLE_CANDIDATES`).
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

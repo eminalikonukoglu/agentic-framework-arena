@@ -1,4 +1,21 @@
-# ADR 0008: Public build testleri / private held-out değerlendirme, immutable candidate
+# ADR 0008: Public build tests / private held-out evaluation, immutable candidate
+
+## Status
+Accepted
+
+## Context
+When candidates memorize the test data (overfitting) during pipeline production, benchmark results become misleading.
+
+## Decision
+Only public test sets are shown during the development and repair loop. The final evaluation and the competition, however, are conducted with a hidden (held-out) dataset that never enters the builder's context. Once a candidate is created, it is frozen as immutable (unchangeable).
+
+## Consequences
+- **Positive:** True generalization capability and honest measurement.
+- **Negative:** Separate data management is required for the held-out test data.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

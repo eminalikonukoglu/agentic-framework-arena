@@ -1,4 +1,21 @@
-# ADR 0003: Tek provider credential ve tek model, tüm LLM fazları
+# ADR 0003: Single provider credential and single model, all LLM phases
+
+## Status
+Accepted
+
+## Context
+Using different models or hidden fallbacks at different steps (code generation, execution, judging) skews the results and breaks cost/quality fairness.
+
+## Decision
+All LLM traffic is routed through a single user-defined API key and a single model. Model fallback is forbidden in code generation, candidate execution, and judge evaluation. The gateway rejects model override requests coming from outside.
+
+## Consequences
+- **Positive:** A 100% fair and reproducible benchmark; no hidden cost.
+- **Negative:** If the model provider goes down, the pipeline temporarily waits.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

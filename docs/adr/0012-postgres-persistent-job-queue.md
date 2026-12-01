@@ -1,4 +1,21 @@
-# ADR 0012: Postgres tabanlı kalıcı job kuyruğu (SKIP LOCKED)
+# ADR 0012: Postgres-based persistent job queue (SKIP LOCKED)
+
+## Status
+Accepted
+
+## Context
+A queueing mechanism is needed for asynchronous execution of jobs, for scaling, and for avoiding job loss during outages. An extra queueing service (Redis, RabbitMQ) increases the operational burden.
+
+## Decision
+The job queue is built on a PostgreSQL table with an atomic lease mechanism based on `FOR UPDATE SKIP LOCKED` semantics. Each job is leased for a fixed duration; renewed via heartbeat; and jobs that drop are returned to the pool after a timeout.
+
+## Consequences
+- **Positive:** Zero additional infrastructure dependency; ACID guarantees; transactional job production.
+- **Negative:** At very high frequencies (tens of thousands of jobs per second) it is not as fast as Redis, but it is more than sufficient for benchmark orchestration.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

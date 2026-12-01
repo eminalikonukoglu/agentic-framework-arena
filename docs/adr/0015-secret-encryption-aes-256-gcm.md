@@ -1,4 +1,21 @@
-# ADR 0015: Secret şifreleme (AES-256-GCM, yerel master key)
+# ADR 0015: Secret encryption (AES-256-GCM, local master key)
+
+## Status
+Accepted
+
+## Context
+The user's LLM API keys must not be stored in the database as plaintext and must not leak into container logs.
+
+## Decision
+All credentials are stored encrypted with AES-256-GCM. The encryption key is derived from `ARENA_MASTER_KEY`, which is kept on the filesystem with 0600 permissions. Secrets are decrypted in memory only by the Model Gateway process; they are never sent to the job queue, the candidate code, or the worker container.
+
+## Consequences
+- **Positive:** In the event of a breach, the API keys remain secure.
+- **Negative:** If the master key is lost, the stored keys cannot be decrypted and must be re-entered.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

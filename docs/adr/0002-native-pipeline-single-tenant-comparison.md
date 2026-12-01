@@ -1,4 +1,21 @@
-# ADR 0002: Native pipeline tek kullanıcı karşılaştırma politikası
+# ADR 0002: Native pipeline single-tenant comparison policy
+
+## Status
+Accepted
+
+## Context
+If framework comparisons are made through artificial abstractions or a single common wrapper, each framework's true strength and native paradigms are lost.
+
+## Decision
+Each framework is built independently with its own natural design primitives (StateGraph, Agent, Crew/Task, Graph/Workflow, etc.). No artificial wrapper layer is written at the common denominator; the competition takes place among native codebases.
+
+## Consequences
+- **Positive:** Fair and realistic comparison; the best practices recommended by the framework vendors are exercised.
+- **Negative:** Expert prompts and code-generation rules must be written separately for each framework.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

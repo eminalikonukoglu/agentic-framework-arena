@@ -1,4 +1,21 @@
-# ADR 0004: Runtime izolasyonu ve sürümlü OCI manifest'leri
+# ADR 0004: Runtime isolation and versioned OCI manifests
+
+## Status
+Accepted
+
+## Context
+Different Python packages (e.g. LangGraph and CrewAI) have dependency conflicts, and the executed candidate code must be prevented from harming the system.
+
+## Decision
+Each framework is packaged as a separate OCI (Docker) container image. Images are run with a non-root user, a read-only filesystem, and an `internal: true` sandbox network. Versions are pinned in the `manifest.yaml` file with OCI digests.
+
+## Consequences
+- **Positive:** Dependency conflicts are prevented; security isolation is provided.
+- **Negative:** Image size and build-time management is required.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

@@ -1,4 +1,21 @@
-# ADR 0014: Proje lisansı (MIT)
+# ADR 0014: Project license (MIT)
+
+## Status
+Accepted
+
+## Context
+The project's core aim is to gain visibility in the open source world, to contribute to scientific and academic work, and to serve as an impartial reference in the agent framework ecosystem.
+
+## Decision
+Agentic Arena is published under the MIT License. The community ("Agentic Arena contributors") is designated as the copyright holder.
+
+## Consequences
+- **Positive:** Maximum adoption, easy academic citation, zero legal friction.
+- **Negative:** There is no copyleft protection preventing the code from being included in closed-source projects.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

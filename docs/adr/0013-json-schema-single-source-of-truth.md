@@ -1,4 +1,21 @@
-# ADR 0013: JSON Schema tek doğruluk kaynağı; Py/TS kod üretimi
+# ADR 0013: JSON Schema as the single source of truth; Py/TS code generation
+
+## Status
+Accepted
+
+## Context
+If data models are synchronized manually between Python (backend) and TypeScript (frontend/Mastra worker), incompatibilities and drift between types inevitably arise.
+
+## Decision
+All data contracts (TaskSpec, ArenaEvent, RunSpec, ToolContract, etc.) are written as JSON Schema (Draft 2020-12) under `packages/contracts/schemas/`. Python Pydantic classes and TypeScript types are generated from these schemas by automated tooling (`datamodel-code-generator`, `json-schema-to-typescript`). Manually copying DTOs is forbidden.
+
+## Consequences
+- **Positive:** Cross-language, absolute type compatibility and a single source of truth.
+- **Negative:** A code generation step is required after every schema change.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted

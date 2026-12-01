@@ -1,4 +1,21 @@
-# ADR 0016: Modüler monolit + güvenlik sınırı servisleri
+# ADR 0016: Modular monolith + security-boundary services
+
+## Status
+Accepted
+
+## Context
+A full microservice architecture brings excessive operational complexity for a single developer or small teams. A full monolith, on the other hand, cannot provide the security isolation required for Docker privileges and LLM secrets.
+
+## Decision
+A hybrid structure is adopted: Task Studio, Experiment Controller, Evaluation, Recommendation, and Exporter run as a modular monolith inside the same API process. However, the services that require a security boundary (Model Gateway - secret management; Runtime Manager - Docker API access; Tool Broker - protected data access) are isolated as separate processes/containers.
+
+## Consequences
+- **Positive:** A balance of simple development and deployment; minimal attack surface.
+- **Negative:** Inter-process configuration and port management are required.
+
+---
+
+## Türkçe
 
 ## Durum
 Accepted
