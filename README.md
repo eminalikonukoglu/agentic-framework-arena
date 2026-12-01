@@ -130,7 +130,23 @@ reserved for the planned worker isolation in ADR-0004.
 PowerShell:
 
 ```powershell
-$env:PYTHONPATH = "packages\kernel\src;packages\contracts\python\src;packages\worker-sdk\python\src;packages\shared-tool-sdk\src;services\experiment_controller\src;services\model_gateway\src;services\tool_broker\src;services\builder\src;services\telemetry\src;services\evaluation\src;services\recommendation\src;services\artifact_exporter\src;apps\api\src;apps\cli\src"
+$paths = @(
+  "packages\kernel\src",
+  "packages\contracts\python\src",
+  "packages\worker-sdk\python\src",
+  "packages\shared-tool-sdk\src",
+  "services\experiment_controller\src",
+  "services\model_gateway\src",
+  "services\tool_broker\src",
+  "services\builder\src",
+  "services\telemetry\src",
+  "services\evaluation\src",
+  "services\recommendation\src",
+  "services\artifact_exporter\src",
+  "apps\api\src",
+  "apps\cli\src"
+)
+$env:PYTHONPATH = ($paths -join ";")
 python -m pytest tests packages services apps -q
 ```
 
@@ -175,9 +191,11 @@ These concept images show illustrative scores, timing, and costs.
 
 | Document | Contents |
 |---|---|
-| [Technical Development Plan](docs/plans/gelistirme-plani.md) | Product requirements, architecture, data model, API, telemetry, evaluation, acceptance tests — *what and why* |
-| [Build Plan](docs/plans/insa-plani.md) | Phase-by-phase implementation order, work packages, engineering standards, CI/CD — *how and in which order* |
-| [Live Test Report](docs/plans/canli-test-raporu.md) | Notes from a live end-to-end run |
+| [Technical Development Plan](docs/plans/technical-development-plan.md) | Product requirements, architecture, data model, API, telemetry, evaluation, acceptance tests — *what and why* |
+| [Build Plan](docs/plans/build-plan.md) | Phase-by-phase implementation order, work packages, engineering standards, CI/CD — *how and in which order* |
+| [Live Test Report](docs/plans/live-test-report.md) | Notes from a live end-to-end run |
+
+Every document above is also available in Turkish under [`docs/plans/tr/`](docs/plans/tr/).
 
 ## Roadmap
 
