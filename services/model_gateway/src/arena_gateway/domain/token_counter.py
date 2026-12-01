@@ -44,5 +44,9 @@ def count_tokens(text: str) -> int:
 
 
 def token_counter_available() -> bool:
-    """Whether the BPE tokenizer loaded successfully (False → heuristic fallback)."""
+    """Whether the BPE tokenizer loaded successfully (False → heuristic fallback).
+
+    Gece döngüsü [4-06] itibarıyla opencode adapter bunu tüketir: BPE yoksa
+    token sayımı "derived" değil "estimated" etiketlenir — heuristik düşüşte
+    exact:true iddiası yanıltıcı olmasın."""
     return _get_encoding() is not None

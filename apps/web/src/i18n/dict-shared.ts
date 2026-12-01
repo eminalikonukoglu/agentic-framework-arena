@@ -33,4 +33,5 @@ export const DICT_SHARED: Record<string, string> = {
   "Aradığınız sayfa mevcut değil veya taşınmış olabilir.": "The page you are looking for does not exist or has moved.",
   "Framework Arena": "Framework Arena",
   "Görev Stüdyosu": "Task Studio",
+  "Genel Bakış'a dön": "Back to Overview",
 };

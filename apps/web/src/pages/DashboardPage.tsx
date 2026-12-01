@@ -3,26 +3,33 @@ import { Link } from "react-router-dom";
 import { THEME } from "../data/mockData";
 import { api, STATUS_LABEL, type SystemStatus } from "../api/client";
 import { useExperimentList } from "../api/useExperiment";
-import { PageHeader } from "../components/UI";
+import { FrameworkMatrixSection } from "./FrameworkHubPage";
 import { useI18n } from "../i18n";
+
+/** Son Deneyler listesinde sayfa başına gösterilen deney sayısı. */
+const EXPERIMENTS_PER_PAGE = 4;
 
 export function DashboardPage() {
   const { t, locale } = useI18n();
   const { list, error: listError, loading: listLoading, refresh } = useExperimentList();
   const [system, setSystem] = useState<SystemStatus | null>(null);
   const [systemError, setSystemError] = useState("");
+  // Son Deneyler sayfalama durumu (sayfa başına EXPERIMENTS_PER_PAGE deney).
+  const [experimentsPage, setExperimentsPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(list.length / EXPERIMENTS_PER_PAGE));
+  const currentPage = Math.min(experimentsPage, totalPages);
+  useEffect(() => {
+    // Liste kısaldığında (deney silme vb.) sayfa göstergesinin taşmasını önle.
+    if (experimentsPage > totalPages) setExperimentsPage(totalPages);
+  }, [experimentsPage, totalPages]);
   useEffect(() => {
     api<SystemStatus>("/v1/system/status").then(setSystem).catch((e: Error) => setSystemError(e.message));
   }, []);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-      <PageHeader
-        eyebrow={t("AŞAMA 1 · GENEL BAKIŞ")}
-        title="Agentic Arena"
-        description={t("Aynı görevi, aynı modelle 10 farklı framework'e aynı anda yaptırın ve sonuçları adil şekilde karşılaştırın.")}
-      />
-
+      {/* E5: sayfada görsel h1 yok (başlıklar h2 ile başlar); ekran okuyucular için sr-only h1. */}
+      <h1 className="sr-only">{t("Agentic Arena Genel Bakış")}</h1>
       {/* How it works */}
       <section className="arena-card arena-card-pad">
         <h2 style={{ fontSize: 15, fontWeight: 700, margin: "0 0 16px" }}>{t("Nasıl Çalışır?")}</h2>
@@ -34,7 +41,7 @@ export function DashboardPage() {
               icon: "⊞",
               title: t("Keşif"),
               desc: t("Framework Matrisinde adayları ve yeteneklerini inceleyin."),
-              path: "/framework-hub",
+              path: "#framework-matrisi",
               cta: t("Matrise Git →"),
             },
             {
@@ -101,71 +108,47 @@ export function DashboardPage() {
                   {step.desc}
                 </p>
               </div>
-              <Link
-                to={step.path}
-                style={{
-                  marginTop: "auto",
-                  fontSize: 12,
-                  fontWeight: 600,
-                  color: step.color,
-                  textDecoration: "none",
-                }}
-              >
-                {step.cta}
-              </Link>
+              {step.path.startsWith("#") ? (
+                <a
+                  href={step.path}
+                  style={{
+                    marginTop: "auto",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: step.color,
+                    textDecoration: "none",
+                  }}
+                >
+                  {step.cta}
+                </a>
+              ) : (
+                <Link
+                  to={step.path}
+                  style={{
+                    marginTop: "auto",
+                    fontSize: 12,
+                    fontWeight: 600,
+                    color: step.color,
+                    textDecoration: "none",
+                  }}
+                >
+                  {step.cta}
+                </Link>
+              )}
             </div>
           ))}
         </div>
       </section>
 
-      {/* Registered frameworks summary */}
-      <section className="arena-card arena-card-pad">
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>
-          <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>{t("Kayıtlı Framework'ler")}</h2>
-          <Link
-            to="/framework-hub"
-            style={{ fontSize: 12, fontWeight: 600, color: THEME.cyan, textDecoration: "none" }}
-          >
-            {t("Tüm Yetenek Matrisini Gör →")}
-          </Link>
+      {/* Framework yetenek matrisi — eski /framework-hub sekmesi buraya birleşti */}
+      <section id="framework-matrisi" style={{ display: "flex", flexDirection: "column", gap: 14, scrollMarginTop: 76 }}>
+        <div>
+          <h2 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>{t("10 Framework Yetenek ve Profil Merkezi")}</h2>
+          <p style={{ fontSize: 12.5, color: THEME.muted, margin: "4px 0 0", lineHeight: 1.5 }}>
+            {t("Tüm kayıtlı framework'lerin yerel ve adaptör yeteneklerini karşılaştırın. Bir framework'e tıklayarak detaylı mimari, bağlantılar ve puanları görün.")}
+          </p>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {[
-            "LangGraph", "Google ADK", "OpenAI Agents", "CrewAI",
-            "Pydantic AI", "Agno", "LlamaAgents", "Smolagents",
-            "Mastra", "Microsoft AF",
-          ].map((fw) => (
-            <span
-              key={fw}
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                backgroundColor: THEME.panelAlt,
-                border: `1px solid ${THEME.line}`,
-                borderRadius: 6,
-                padding: "5px 12px",
-                color: THEME.text,
-              }}
-            >
-              {fw}
-            </span>
-          ))}
-        </div>
-        <div
-          style={{
-            marginTop: 14,
-            padding: "10px 14px",
-            backgroundColor: "var(--accent-green-soft)",
-            border: "1px solid var(--accent-green-line)",
-            borderRadius: 8,
-            fontSize: 12.5,
-            color: THEME.muted,
-            lineHeight: 1.5,
-          }}
-        >
-          <span style={{ color: THEME.green, fontWeight: 700 }}>{t("Adil Karşılaştırma Garantisi: ")}</span>
-          {t("Tüm framework'ler aynı görevi, aynı kilitli modeli (örn. gemini-1.5-pro) ve aynı araç yetkilerini kullanır. Hiçbir framework'e özel sistem prompt avantajı tanınmaz.")}
-        </div>
+        <FrameworkMatrixSection />
       </section>
 
       {/* Live system status */}
@@ -175,7 +158,6 @@ export function DashboardPage() {
           <p role="alert" style={{ color: THEME.red, margin: 0 }}>{systemError}</p>
         ) : (
           <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 12.5 }}>
-            <span style={{ color: system ? THEME.green : THEME.muted }}>{t("● API ")}{system ? t("çalışıyor") : t("denetleniyor…")}</span>
             <span style={{ color: system?.fixture.integrity_verified ? THEME.green : THEME.muted }}>
               {system ? `${system.fixture.integrity_verified ? "✓" : "✗"} ${t("Benchmark verisi bütünlüğü")} (${system.fixture.benchmark_id})` : "…"}
             </span>
@@ -190,9 +172,10 @@ export function DashboardPage() {
           <div
             role="alert"
             style={{
+              // E5: sabit rgba/#b3261e yerine tema değişkenleri — açık/koyu temada da doğru kontrast.
               padding: "12px 14px",
-              backgroundColor: "rgba(220, 53, 69, 0.08)",
-              border: "1px solid rgba(220, 53, 69, 0.45)",
+              backgroundColor: "var(--accent-rose-soft)",
+              border: "1px solid var(--accent-rose-line)",
               borderRadius: 8,
               display: "flex",
               flexWrap: "wrap",
@@ -200,7 +183,7 @@ export function DashboardPage() {
               gap: 10,
             }}
           >
-            <span style={{ flex: "1 1 240px", color: "#b3261e", fontSize: 12.5, fontWeight: 600 }}>
+            <span style={{ flex: "1 1 240px", color: THEME.red, fontSize: 12.5, fontWeight: 600 }}>
               {t("Deney listesi alınamadı:")} {listError}
             </span>
             <button type="button" className="arena-btn" disabled={listLoading} onClick={() => void refresh()}>
@@ -210,56 +193,49 @@ export function DashboardPage() {
         ) : list.length === 0 ? (
           <p style={{ color: THEME.muted, margin: 0, fontSize: 12.5 }}>{t("Henüz deney yok. Görev Stüdyosu'ndan başlatın.")}</p>
         ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-            {list.slice(0, 5).map((e) => (
-              <div key={e.id} style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", fontSize: 12.5, padding: "8px 12px", background: THEME.panelAlt, borderRadius: 8, border: `1px solid ${THEME.lineSubtle}` }}>
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.objective || e.id}</span>
-                <span className="arena-mono" style={{ color: THEME.muted }}>{new Date(e.created_at).toLocaleString(locale)}</span>
-                <span style={{ color: e.status === "completed" ? THEME.green : e.status === "failed" ? THEME.red : THEME.cyan, fontWeight: 600 }}>{t(STATUS_LABEL[e.status])} · {e.completed_count}/{e.total_count}</span>
-                <Link to="/execution-arena" state={{ experimentId: e.id }} style={{ color: THEME.cyan, textDecoration: "none", fontWeight: 600 }}>{t("Arena")}</Link>
-                <Link to="/comparison-lab" state={{ experimentId: e.id }} style={{ color: THEME.purple, textDecoration: "none", fontWeight: 600 }}>{t("Karşılaştır")}</Link>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Quick links */}
-      <section>
-        <h2 style={{ fontSize: 14, fontWeight: 700, margin: "0 0 12px", color: THEME.muted, textTransform: "uppercase", letterSpacing: "0.07em" }}>
-          {t("Hızlı Erişim")}
-        </h2>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12 }}>
-          {[
-            { label: t("Framework Matrisi"), desc: t("10×10 yetenek karşılaştırması"), path: "/framework-hub", icon: "⊞" },
-            { label: t("Çalıştırma Arenası"), desc: t("Framework ilerlemesi ve ajan telemetrisi"), path: "/execution-arena", icon: "▶" },
-            { label: t("Geliştirme Stüdyosu"), desc: t("Adaptör kodu ve Dual-Gate metrikleri"), path: "/development-studio", icon: "⚙" },
-          ].map((item) => (
-            <Link
-              key={item.path}
-              to={item.path}
-              style={{ textDecoration: "none" }}
-            >
-              <div
-                className="arena-card"
-                style={{
-                  padding: "14px 18px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 12,
-                  cursor: "pointer",
-                  transition: "border-color 0.15s ease",
-                }}
-              >
-                <span style={{ fontSize: 20, color: THEME.cyan }}>{item.icon}</span>
-                <div>
-                  <div style={{ fontSize: 13, fontWeight: 600, color: THEME.text }}>{item.label}</div>
-                  <div style={{ fontSize: 11.5, color: THEME.muted }}>{item.desc}</div>
+          <>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              {list.slice((currentPage - 1) * EXPERIMENTS_PER_PAGE, currentPage * EXPERIMENTS_PER_PAGE).map((e) => (
+                <div key={e.id} style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", fontSize: 12.5, padding: "8px 12px", background: THEME.panelAlt, borderRadius: 8, border: `1px solid ${THEME.lineSubtle}` }}>
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{e.objective || e.id}</span>
+                  <span className="arena-mono" style={{ color: THEME.muted }}>{new Date(e.created_at).toLocaleString(locale)}</span>
+                  <span style={{ color: e.status === "completed" ? THEME.green : e.status === "failed" ? THEME.red : THEME.cyan, fontWeight: 600 }}>{t(STATUS_LABEL[e.status])} · {e.completed_count}/{e.total_count}</span>
+                  <Link to="/execution-arena" state={{ experimentId: e.id }} style={{ color: THEME.cyan, textDecoration: "none", fontWeight: 600 }}>{t("Arena")}</Link>
+                  <Link to="/comparison-lab" state={{ experimentId: e.id }} style={{ color: THEME.purple, textDecoration: "none", fontWeight: 600 }}>{t("Karşılaştır")}</Link>
                 </div>
-              </div>
-            </Link>
-          ))}
-        </div>
+              ))}
+            </div>
+            {/* Sayfalama: her sayfada 4 deney */}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 10, gap: 10, flexWrap: "wrap" }}>
+              <span style={{ fontSize: 12, color: THEME.muted }}>{t("Toplam")} {list.length} {t("deney")}</span>
+              {totalPages > 1 && (
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <button
+                    type="button"
+                    className="arena-btn"
+                    disabled={currentPage <= 1}
+                    onClick={() => setExperimentsPage(currentPage - 1)}
+                    aria-label={t("Önceki sayfa")}
+                    style={{ opacity: currentPage <= 1 ? 0.5 : 1 }}
+                  >
+                    {t("← Önceki")}
+                  </button>
+                  <span className="arena-mono" style={{ fontSize: 12, color: THEME.muted }} aria-live="polite">{t("Sayfa")} {currentPage} / {totalPages}</span>
+                  <button
+                    type="button"
+                    className="arena-btn"
+                    disabled={currentPage >= totalPages}
+                    onClick={() => setExperimentsPage(currentPage + 1)}
+                    aria-label={t("Sonraki sayfa")}
+                    style={{ opacity: currentPage >= totalPages ? 0.5 : 1 }}
+                  >
+                    {t("Sonraki →")}
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </section>
     </div>
   );

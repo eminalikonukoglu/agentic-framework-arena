@@ -9,6 +9,13 @@ pipelines for *your own task* on ten agentic frameworks, runs them against the s
 model under equal conditions, measures the results, and recommends the best framework
 with evidence — not marketing.
 
+> **Honesty note (read before benchmarking):** Runs in this repo execute a
+> *reference worker simulation* (`runtimes/*/skeleton`), not the real upstream
+> framework SDKs. Manifest `capabilities` are therefore `declared` (taken from
+> upstream documentation), not `verified` on this platform; every manifest marks
+> this with `simulation: reference-worker` and `implementation: embedded-sim`.
+> Real per-framework SDK integration remains future work under ADR-004.
+
 ## How it works
 
 1. The task is described in natural language (or imported); ambiguities are resolved
@@ -60,14 +67,30 @@ The control plane never imports framework code; framework code lives only under
 
 ## Quick start (Windows)
 
+Prerequisites: **Python 3.12+** (a real interpreter — not the Microsoft Store stub),
+**Node 18+**, and [uv](https://docs.astral.sh/uv/).
+
 ```bat
+:: 1) Install dependencies (uv creates .venv from uv.lock; web deps via pnpm)
+pip install uv
+python -m uv sync
+npx pnpm install
+
+:: 2) Configuration
 copy .env.example .env
+::    Fill ARENA_PROVIDER_API_KEY and the ARENA_DESIGN_* block in your local .env
+::    (never commit it — .env is gitignored).
+
+:: 3) Run — the script verifies dependencies and waits for API health first
 run_system.bat
 ```
 
 `run_system.bat` loads `.env`, wires up `PYTHONPATH` for every local package,
-starts the API on `http://localhost:8080` and the web UI on
-`http://localhost:3000`, then opens the browser.
+ensures `.venv` exists (it runs `uv sync` for you on a fresh clone), starts the API
+on `http://localhost:8080` and the web UI on `http://localhost:3000`, **waits for
+`/healthz` to answer 200**, and only then opens the browser. If the API never turns
+healthy you get an error banner pointing at `logs\api.log` instead of a
+false-success message.
 
 Key environment variables (see [.env.example](.env.example) for the full list;
 put real values in your local `.env`, never in the repo):

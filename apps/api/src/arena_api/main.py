@@ -1,6 +1,8 @@
 """FastAPI application factory, full REST API endpoints, and middlewares (GP §14.2)."""
 
+import asyncio
 import hashlib
+import hmac
 import io
 import math
 import os
@@ -22,6 +24,7 @@ from arena_api.experiments import (
     DEFAULT_THRESHOLD,
     MAX_REPETITIONS,
     ArenaState,
+    _mask_paths,
     now_iso,
 )
 from arena_api.task_design import router as task_design_router
@@ -45,6 +48,30 @@ logger = get_logger("arena.api")
 ROOT = runner.ROOT
 MAX_BODY_BYTES = 256 * 1024  # F-15: hard cap for request bodies (specs carry task_data)
 WEIGHT_KEYS = ("quality", "speed", "token", "reliability")
+
+# [10-02] Opt-in Bearer token: unset/boş = kapalı (geriye-dönük uyumlu);
+# set edildiğinde tüm iş uçları Authorization: Bearer ister. Değer create_app
+# anında okunur (testler monkeypatch edebilsin diye).
+# Token olsa bile token'sız erişilebilen telemetri/hazırlık uçları:
+_OPEN_PATHS = frozenset({"/healthz", "/readyz", "/openapi.json", "/docs", "/redoc"})
+
+# [10-02] CORS varsayılanı yerel kökenler; `*` davranışı yalnız açıkça istenirse
+# ARENA_CORS_ORIGINS ile geri gelir.
+_DEFAULT_CORS_ORIGINS = (
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+)
+
+
+def _cors_origins() -> list[str]:
+    raw = os.environ.get("ARENA_CORS_ORIGINS", "").strip()
+    if not raw:
+        return list(_DEFAULT_CORS_ORIGINS)
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or list(_DEFAULT_CORS_ORIGINS)
+
 # UI-accepted sentinels that mean "use the platform's single locked model" (F-06).
 MODEL_SENTINELS = {"", "selected-model", "selected-model-v1"}
 EXPORT_FORMATS = {
@@ -61,6 +88,25 @@ def _state_file() -> Path | None:
     return Path(configured) if configured else ROOT / "data" / "arena_state.json"
 
 
+def _fixture_state_safe() -> dict[str, Any]:
+    """REV-3 D6: fixture durumu asla hazırlik ucunu 500'e düşürmesin.
+
+    Fixture manifest'i okunamıyorsa (dosya yok/bozuk JSON) şema uyumlu bir
+    "degraded" kaydı döner: integrity_verified=False → /readyz 503 döner,
+    /v1/system/status ise bayrağı ve maskelenmiş hata metnini raporlar.
+    """
+    try:
+        return runner.fixture_state()
+    except Exception as exc:  # fixture yok/bozuk: ölçülebilir durum, çökme değil
+        return {
+            "benchmark_id": None,
+            "integrity_verified": False,
+            "labeled_conflicts": None,
+            "public_input": None,
+            "error": f"fixture durumu okunamadı: {type(exc).__name__}: {_mask_paths(str(exc))}",
+        }
+
+
 def create_app() -> FastAPI:
     """Create and configure the main FastAPI control plane application."""
     configure_logging()
@@ -73,7 +119,11 @@ def create_app() -> FastAPI:
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        # [10-02] CORS artık yerel kökenlere kısıtlı: `*` herhangi bir web sitesinin
+        # kullanıcının makinesindeki API'ye drive-by istek atmasını mümkün kılıyordu
+        # (okuma uçları auth'suz 200 döndüğü için spec/usage sızma vektörü).
+        # Açık genişletme gerekirse ARENA_CORS_ORIGINS ile virgüllü liste verilir.
+        allow_origins=_cors_origins(),
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -81,20 +131,65 @@ def create_app() -> FastAPI:
     )
 
     @app.middleware("http")
+    async def bearer_auth_middleware(request: Request, call_next: Any) -> Response:
+        """[10-02] Opt-in Bearer token katmanı (ARENA_API_TOKEN).
+
+        Varsayılan KAPALI — unset/boşken davranış hiç değişmez (tek-kullanıcılı
+        yerel kullanım). Değer set edildiğinde sağlık/teşhis uçları dışındaki TÜM
+        istekler `Authorization: Bearer <token>` ister; karşılaştırma
+        sabit-zamanlıdır (hmac.compare_digest) → zamanlama sızıntısı yok.
+        """
+        api_token = os.environ.get("ARENA_API_TOKEN", "").strip()
+        if api_token and request.method != "OPTIONS" and request.url.path not in _OPEN_PATHS:
+            provided = request.headers.get("authorization", "")
+            if not hmac.compare_digest(provided, f"Bearer {api_token}"):
+                return JSONResponse(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    content={
+                        "code": "AUTH_REQUIRED",
+                        "message": "Bu uç için Authorization: Bearer <ARENA_API_TOKEN> gerekli.",
+                        "detail": "Bu uç için Authorization: Bearer <ARENA_API_TOKEN> gerekli.",
+                        "correlation_id": getattr(request.state, "correlation_id", "unknown"),
+                        "retryable": False,
+                    },
+                )
+        return await call_next(request)
+
+    @app.middleware("http")
     async def payload_guard_middleware(request: Request, call_next: Any) -> Response:
-        """F-15: refuse oversized request bodies with a clean 413 envelope."""
-        raw_len = request.headers.get("content-length", "")
-        if raw_len.isdigit() and int(raw_len) > MAX_BODY_BYTES:
+        """F-15 + gece döngüsü [10-01]: gövde sınırı.
+
+        Content-Length bildirimli istekler hızlı yoldan geçer; bildirimsiz/chunked
+        gövdelerde gerçek boyut AKARKEN sayılır ve sınır aşılırsa 413 döner
+        (uvicorn'un varsayılan gövde limiti yok — auth'suz bellek-DoS kapısıydı).
+        Okunan gövde request._body önbelleğine yazılır; downstream yeniden okur.
+        """
+        declared = request.headers.get("content-length", "")
+
+        def _too_large() -> JSONResponse:
+            corr_id = getattr(request.state, "correlation_id", "unknown")
             return JSONResponse(
                 status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
                 content={
                     "code": "PAYLOAD_TOO_LARGE",
                     "message": f"İstek gövdesi {MAX_BODY_BYTES // 1024} KB sınırını aşıyor.",
                     "detail": f"İstek gövdesi {MAX_BODY_BYTES // 1024} KB sınırını aşıyor.",
-                    "correlation_id": request.headers.get("X-Correlation-ID", "unknown"),
+                    "correlation_id": corr_id,
                     "retryable": False,
                 },
             )
+
+        if declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+            return _too_large()
+        if not declared or "chunked" in request.headers.get("transfer-encoding", "").lower():
+            buffered: list[bytes] = []
+            total = 0
+            async for chunk in request.stream():
+                total += len(chunk)
+                if total > MAX_BODY_BYTES:
+                    return _too_large()
+                buffered.append(chunk)
+            request._body = b"".join(buffered)  # noqa: SLF001 — Starlette gövde önbelleği
         return await call_next(request)
 
     @app.middleware("http")
@@ -120,10 +215,24 @@ def create_app() -> FastAPI:
             return "Model seçimi kilitli; farklı bir model isteği reddedildi."
         if code == "BUDGET_EXCEEDED":
             return f"Token bütçesi aşıldı ({details.get('resource')}): {details.get('current')} > {details.get('limit')}."
+        if code == "SPEC_HASH_MISMATCH":
+            # REV-3 D6: hash'ler tam değeriyle değil ilk 8 karakterle özetlenir.
+            provided = str(details.get("provided") or "")
+            expected = str(details.get("expected") or "")
+            return (
+                f"Gönderilen özet ({provided[:8]}…) kayıtlı şartname özetiyle ({expected[:8]}…) uyuşmuyor;"
+                " şartname siz başladıktan sonra değişmiş olabilir."
+            )
         return None
 
     # F-43: never echo attacker-controlled identifiers verbatim into responses.
     def _cap(value: Any) -> Any:
+        if isinstance(value, float):
+            # [2-01] Zarf üretimi JSON-safe kalsın: NaN/Infinity ham değeri
+            # JSONResponse(allow_nan=False)'ta 500 patlatır; okunabilir etikete indirger.
+            if not math.isfinite(value):
+                return "NaN" if value != value else ("Infinity" if value > 0 else "-Infinity")
+            return value
         if isinstance(value, str):
             return value if len(value) <= 200 else value[:200] + "…"
         if isinstance(value, dict):
@@ -165,25 +274,18 @@ def create_app() -> FastAPI:
     async def validation_error_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
         """Uniform Turkish envelope for 422s (field limits, bad weights, ...)."""
         corr_id = getattr(request.state, "correlation_id", "unknown")
-        first = exc.errors()[0] if exc.errors() else {}
+        errors = exc.errors()
+        first = errors[0] if errors else {}
         loc = ".".join(str(p) for p in first.get("loc", []) if p != "body")
         msg = first.get("msg", "geçersiz istek")
         message = f"Doğrulama hatası{f' ({loc})' if loc else ''}: {msg}"
 
-        def _sanitize(value: Any) -> Any:
-            # starlette's JSONResponse forbids NaN/Infinity and non-primitives (pydantic
-            # embeds raw ValueError objects in `ctx`), so everything must be flattened.
-            if isinstance(value, bool) or value is None or isinstance(value, (str, int)):
-                return value
-            if isinstance(value, float):
-                if math.isfinite(value):
-                    return value
-                return "NaN" if math.isnan(value) else ("Infinity" if value > 0 else "-Infinity")
-            if isinstance(value, dict):
-                return {str(key): _sanitize(item) for key, item in value.items()}
-            if isinstance(value, (list, tuple)):
-                return [_sanitize(item) for item in value]
-            return str(value)  # ValueError and friends → readable text
+        # REV-3 D6: ilk 3 pydantic hatası tek bakışta okunabilir "loc: msg" listesi olarak
+        # birleştirilir (ham pydantic ctx/ValueError nesneleri zarfa girmez).
+        summary: list[str] = []
+        for err in errors[:3]:
+            err_loc = ".".join(str(p) for p in err.get("loc", []) if p != "body")
+            summary.append(f"{err_loc or '(gövde)'}: {err.get('msg', 'geçersiz istek')}")
 
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -191,7 +293,7 @@ def create_app() -> FastAPI:
                 "code": "VALIDATION_ERROR",
                 "message": message,
                 "detail": message,
-                "details": {"errors": _sanitize(exc.errors()[:5])},
+                "details": {"errors": _cap(summary)},
                 "correlation_id": corr_id,
                 "retryable": False,
             },
@@ -262,7 +364,8 @@ def create_app() -> FastAPI:
     @app.get("/readyz")
     async def readyz() -> Response:
         """Real readiness: persistence health + benchmark fixture integrity (Faz 2.2)."""
-        fixture = runner.fixture_state()
+        # REV-3 D6: fixture okunamasa bile uç hazırlik raporu üretir (500 değil).
+        fixture = _fixture_state_safe()
         persist_ok = bool(state.persist_healthy)
         fixture_ok = bool(fixture.get("integrity_verified"))
         healthy = persist_ok and fixture_ok
@@ -343,7 +446,8 @@ def create_app() -> FastAPI:
     # System status
     @app.get("/v1/system/status")
     async def system_status() -> dict[str, Any]:
-        fixture = runner.fixture_state()
+        # REV-3 D6: fixture okunamazsa 500 yerine degraded bayrağı raporlanır.
+        fixture = _fixture_state_safe()
         with state.lock:
             usage_totals = state.global_usage_totals()
         return {
@@ -397,7 +501,8 @@ def create_app() -> FastAPI:
             "approved_at": None,
         }
         state.specs[spec_id] = spec
-        state.save()
+        # REV-3 D6: şartname kritik eşik — debounced persist penceresini kapat.
+        state.flush_now()
         return spec
 
     @app.get("/v1/specs/{spec_id}")
@@ -416,11 +521,14 @@ def create_app() -> FastAPI:
             raise ArenaError(
                 code="SPEC_HASH_MISMATCH",
                 message=f"Provided hash '{expected_hash}' does not match spec hash '{spec['spec_hash']}'",
+                # REV-3 D6: Türkçe zarf bu yapılandırılmış alanlardan özet üretir.
+                details={"provided": expected_hash, "expected": spec["spec_hash"]},
                 retryable=False,
             )
         spec["status"] = "approved"
         spec["approved_at"] = now_iso()
-        state.save()
+        # REV-3 D6: onay kritik eşik — debounced persist penceresini kapat.
+        state.flush_now()
         return spec
 
     # Frameworks Registry (GP §14.2)
@@ -466,7 +574,26 @@ def create_app() -> FastAPI:
         except FileNotFoundError:
             raise ResourceNotFoundError("Framework", framework_id) from None
         errors = runner.validate_manifest(manifest, framework_id)
-        smoke = runner.smoke_test(framework_id)
+        # K3/[3-01]: smoke_test artık EVENT LOOP DIŞINDA koşar — in-process
+        # işçi koşusu handler'ı kilitlediğinde yük penceresinde GET'ler 30+ sn
+        # asılı kalıyordu. GIL masrafı azalır, yanıt verme geri gelir.
+        gateway = get_gateway()
+        before = gateway.ledger.snapshot_totals()
+        smoke = await asyncio.to_thread(runner.smoke_test, framework_id)
+        after = gateway.ledger.snapshot_totals()
+        # K3/[5-05]: smoke'ın GERÇEK LLM maliyeti artık yanıtta — token'lar
+        # dashboard'a yansımasa da çağıran herkes bunu görür ve denetleyebilir.
+        llm_usage = {
+            "requests": max(0, after["requests_count"] - before["requests_count"]),
+            "total_tokens": max(0, after["total_tokens"] - before["total_tokens"]),
+            "cached_prompt_tokens": max(0, after["cached_prompt_tokens"] - before["cached_prompt_tokens"]),
+            "usage_source": after["usage_source"] if after["requests_count"] > before["requests_count"] else "none",
+            "note": (
+                "Bu doğrulama gerçek LLM çağrıları yaptı (smoke testi) — maliyet yukarıda."
+                if after["requests_count"] > before["requests_count"]
+                else "Bu doğrulama gerçek LLM çağırmadı (mock/yerel koşu)."
+            ),
+        }
         verified = not errors and smoke["passed"]
         return {
             "framework_id": framework_id,
@@ -474,6 +601,7 @@ def create_app() -> FastAPI:
             "manifest_valid": not errors,
             "manifest_errors": errors,
             "smoke_test": smoke,
+            "llm_usage": llm_usage,
             "timestamp": now_iso(),
         }
 
@@ -488,6 +616,26 @@ def create_app() -> FastAPI:
                 message="task_data bir JSON nesnesi olmalı.",
                 details={"field": "task_data"},
             )
+        # Gece döngüsü [2-01/2-02]: NaN/Infinity değerler JSON'a yazılamaz — ya
+        # zarf üretiminde 500 patlamasına ya da state dosyasına ham "NaN"
+        # literali sızmasına yol açar. Derin tarama: TÜM alanlardaki sayılar
+        # sonlu (finite) olmak zorunda; serbest formlu iç içe yapılarda bile.
+        def _reject_non_finite(node: Any, path: str) -> None:
+            if isinstance(node, float) and not math.isfinite(node):
+                label = "NaN" if node != node else ("Infinity" if node > 0 else "-Infinity")
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message=f"{path} sonlu bir sayı olmalı (NaN/Infinity kabul edilmez).",
+                    details={"field": path, "received": label},
+                )
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    _reject_non_finite(value, f"{path}.{key}" if path else str(key))
+            elif isinstance(node, list):
+                for index, value in enumerate(node):
+                    _reject_non_finite(value, f"{path}[{index}]")
+
+        _reject_non_finite(task_data, "task_data")
         objective = task_data.get("objective")
         if objective is not None and (not isinstance(objective, str) or len(objective) > 8000):
             raise ArenaError(
@@ -519,6 +667,17 @@ def create_app() -> FastAPI:
                     message="frameworks bir metin listesi olmalı.",
                     details={"field": "frameworks"},
                 )
+        if "acceptanceRule" in task_data and task_data["acceptanceRule"] is not None:
+            # REV-3 D4: kabul kuralı şartname anında doğrulanır; D5 ile AYNI
+            # normalize_acceptance_rule kullanılır (tek doğruluk kaynağı).
+            try:
+                runner.normalize_acceptance_rule(task_data["acceptanceRule"])
+            except ValueError as exc:
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message=str(exc),
+                    details={"field": "acceptanceRule"},
+                ) from exc
 
     @app.post("/v1/experiments", status_code=status.HTTP_201_CREATED)
     async def create_experiment(req: CreateExperimentRequest) -> dict[str, Any]:
@@ -557,6 +716,17 @@ def create_app() -> FastAPI:
             ) from exc
         if threshold > 1:
             threshold /= 100
+        # REV-3 D5: kabul kuralı task_data'dan okunur, D4'ün kullandığı aynı
+        # normalize_acceptance_rule ile normalize edilir ve experiment kaydına
+        # konur (scorer _run_candidate'ta bu kaydı tüketir).
+        try:
+            acceptance_rule = runner.normalize_acceptance_rule(task.get("acceptanceRule"))
+        except ValueError as exc:
+            raise ArenaError(
+                code="TASK_DATA_INVALID",
+                message=str(exc),
+                details={"field": "acceptanceRule"},
+            ) from exc
         exp_id = generate_id("exp")
         experiment = {
             "id": exp_id,
@@ -568,6 +738,7 @@ def create_app() -> FastAPI:
             "candidates": [],
             "repetitions": repetitions,
             "threshold": min(1.0, max(0.0, threshold)),
+            "acceptance_rule": acceptance_rule,
             "created_at": now_iso(),
             "started_at": None,
             "finished_at": None,
@@ -576,7 +747,8 @@ def create_app() -> FastAPI:
             "event_seq": 0,
         }
         state.experiments[exp_id] = experiment
-        state.save()
+        # REV-3 D6: deney kaydı kritik eşik — debounced persist penceresini kapat.
+        state.flush_now()
         return state.detail(experiment)
 
     @app.get("/v1/experiments")
@@ -587,7 +759,11 @@ def create_app() -> FastAPI:
     @app.post("/v1/experiments/{exp_id}/build", status_code=status.HTTP_202_ACCEPTED)
     async def build_experiment(exp_id: str) -> dict[str, Any]:
         exp = state.experiment(exp_id)
-        spec_data = state.specs[exp["spec_id"]]["task_data"]
+        # REV-3 D6: doğrudan indeks yerine .get + temiz 404 (KeyError 500 olmasın).
+        spec = state.specs.get(exp["spec_id"])
+        if spec is None:
+            raise ResourceNotFoundError("TaskSpec", exp["spec_id"])
+        spec_data = spec["task_data"]
         # F-19: "key absent" means the platform default list; an explicit empty list
         # is a client mistake and must fail loudly instead of silently expanding to
         # all ten frameworks.
@@ -650,7 +826,10 @@ def create_app() -> FastAPI:
         cands_map = state.candidates_of(exp)  # terminal-offloaded experiments hydrate lazily
         comparisons = []
         for cid in exp["candidates"]:
-            can = cands_map[cid]
+            # REV-3 D6: doğrudan indeks yerine .get + temiz 404 (KeyError 500 olmasın).
+            can = cands_map.get(cid)
+            if can is None:
+                raise ResourceNotFoundError("Candidate", cid)
             comparisons.append({
                 "candidate_id": can["id"],
                 "framework_id": can["framework_id"],
@@ -680,7 +859,10 @@ def create_app() -> FastAPI:
         below_quality: list[str] = []
         unmeasured: list[str] = []  # F-32: cancelled/failed candidates must stay visible
         for cid in exp["candidates"]:
-            can = cands_map[cid]
+            # REV-3 D6: doğrudan indeks yerine .get + temiz 404 (KeyError 500 olmasın).
+            can = cands_map.get(cid)
+            if can is None:
+                raise ResourceNotFoundError("Candidate", cid)
             m = can["metrics"]
             ev = can["evaluation"]
             if not m or not ev:

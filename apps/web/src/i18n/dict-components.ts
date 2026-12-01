@@ -58,6 +58,21 @@ export const DICT_COMPONENTS: Record<string, string> = {
   "Talimatla Soruları Güncelle": "Update Questions with Instruction",
   "Uygulanan talimat:": "Applied instruction:",
 
+  // TaskQuestionnaire — arayüz metinleri ve "Diğer" yuvası
+  "Diğer (kendi cevabını yaz)": "Other (write your own answer)",
+  "Diğer — kendi cevabınız": "Other — your own answer",
+  "Cevabını buraya yaz (boş bırakabilirsin)…": "Write your answer here (you can leave it empty)…",
+  "Birden fazla seçenek için kutucuğa tıkla. Bu soruda kutucuk işaretlediysen metne tıklamak şıkkı seçim listesine ekler/çıkarır; hiç kutucuk işaretlemediysen yalnızca o şık seçilir ve sonraki soruya otomatik geçilir.": "Click the checkbox to pick several. If you ticked a checkbox in this question, clicking the text adds/removes that option from the selection; if you ticked no checkbox, only that option is picked and the next question opens automatically.",
+  "Bir seçenek seçtiğin an sonraki soruya otomatik geçilir.": "As soon as you pick an option, the next question opens automatically.",
+  "Devam Et →": "Continue →",
+  "Tüm sorular yanıtlandı — devam edebilirsin.": "All questions answered — you can continue.",
+  "Ek Talimat": "Additional instruction",
+  "(mevcut)": "(existing)",
+  "(boş bırakılabilir)": "(can be left empty)",
+  "Boş bırakabilirsin. Yazarsan sorular bu talimata göre güncellenir.": "You can leave it empty. If you write one, the questions are updated according to this instruction.",
+  "Vazgeç": "Cancel",
+  "JSON": "JSON",
+
   // Netleştirme soruları
   "Görev öncelikle hangi ihtiyacı karşılamalı?": "What need should the task primarily serve?",
   "Sorunları tespit et": "Detect problems",
@@ -185,4 +200,14 @@ export const DICT_COMPONENTS: Record<string, string> = {
   "Başarısız": "Failed",
   "Sonuçları raporla": "Report the results",
   "Başarısız sonuçların raporlama biçimi": "How failing results are reported",
+
+  // UI — Modal odak/erişilebilirlik ve GenerationProgress
+  "Kapat": "Close",
+  "Kapat (Esc)": "Close (Esc)",
+  "AI taslağı hazırlanıyor…": "Preparing AI draft…",
+  "İstek analiz ediliyor": "Analyzing the request",
+  "Akış tasarlanıyor": "Designing the flow",
+  "Sorular hazırlanıyor": "Preparing the questions",
+  "Doğrulanıyor ve kaydediliyor": "Validating and saving",
+  "Bu işlem gerçek bir model çağrısı içerir; büyük görevlerde 1-2 dakika sürebilir. Sayfayı kapatmadığın sürece işlem devam eder.": "This involves a real model call and can take 1–2 minutes for large tasks. The process keeps running as long as the page stays open.",
 };

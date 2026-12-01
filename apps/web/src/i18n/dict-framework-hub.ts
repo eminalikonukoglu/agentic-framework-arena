@@ -1,5 +1,10 @@
 // Bu dosya alt ajanlar tarafından doldurulur. Anahtarlar Türkçe kaynak metinlerdir.
 export const DICT_FRAMEWORK_HUB: Record<string, string> = {
+  // --- Uyumluluk doğrulaması (Geliştirme Stüdyosu'ndan taşındı) ---
+  "Uyumluluk Doğrulaması": "Compatibility Verification",
+  "Doğrula": "Verify",
+  "Sunucuda smoke test ile doğrulanan framework işçisi sayısı": "Number of framework workers verified with a server-side smoke test",
+  "düğmesi manifest şemasını denetler ve işçiyi sunucuda smoke testten geçirir.": "button checks the manifest schema and runs the worker through a server-side smoke test.",
   // --- GitHub yıldızları ve zenginleştirilmiş profil ---
   "⭐ Yıldız": "⭐ Stars",
   "GitHub yıldız sayısı (canlı)": "GitHub star count (live)",

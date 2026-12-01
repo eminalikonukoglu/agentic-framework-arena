@@ -18,17 +18,36 @@ function messageFrom(body: unknown, fallback: string): string {
   return fallback;
 }
 
-export async function api<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
-  const { json, ...rest } = init ?? {};
+/** İstek başına opsiyonlar (E1): istemci tarafı zaman aşımı. */
+export interface ApiOptions {
+  /** İsteğin en fazla bekleyeceği süre (ms) — AbortSignal.timeout ile uygulanır. */
+  timeoutMs?: number;
+}
+
+type ApiInit = RequestInit & ApiOptions & { json?: unknown };
+
+// E1(d): bağlantı hatasındaki port ipucu sabit kopya değildir; VITE_API_PORT ile
+// yapılandırılabilir (geliştirme proxy'si ARENA_API_URL kullanır; tanımsızsa 8080 kalır).
+const ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+const API_PORT_HINT = ENV?.VITE_API_PORT || "8080";
+
+export async function api<T>(path: string, init?: ApiInit): Promise<T> {
+  const { json, timeoutMs, ...rest } = init ?? {};
   let response: Response;
   try {
     response = await fetch(path, {
       ...rest,
+      // E1(a): sarkan isteklerin UI'yı süresiz bekletmemesi için isteğe bağlı zaman aşımı.
+      signal: timeoutMs ? AbortSignal.timeout(timeoutMs) : rest.signal,
       headers: { ...(json !== undefined ? { "Content-Type": "application/json" } : {}), ...rest.headers },
       body: json !== undefined ? JSON.stringify(json) : rest.body,
     });
-  } catch {
-    throw new ApiError("Arena API’sine bağlanılamadı. Sunucunun (8080) çalıştığından emin olun.", 0);
+  } catch (e) {
+    // Zaman aşımı, bağlantı kurulamamasından ayrıştırılır (arayan aşama öneki ekleyebilir).
+    if (e instanceof DOMException && e.name === "TimeoutError") {
+      throw new ApiError("Arena API isteği zaman aşımına uğradı.", 0);
+    }
+    throw new ApiError(`Arena API’sine bağlanılamadı. Sunucunun (${API_PORT_HINT}) çalıştığından emin olun.`, 0);
   }
   const text = await response.text();
   let body: unknown = null;
@@ -40,10 +59,13 @@ export async function api<T>(path: string, init?: RequestInit & { json?: unknown
     }
   }
   if (!response.ok) throw new ApiError(messageFrom(body, `İstek başarısız (${response.status}).`), response.status);
+  // E1(d): 2xx + boş gövde sessizce null'a düşmesin — açık ApiError ver.
+  if (!text) throw new ApiError("Sunucu boş yanıt döndü.", response.status);
   return body as T;
 }
 
-export const post = <T>(path: string, json?: unknown) => api<T>(path, { method: "POST", json: json ?? {} });
+export const post = <T>(path: string, json?: unknown, opts?: ApiOptions) =>
+  api<T>(path, { method: "POST", json: json ?? {}, ...opts });
 
 // F-34: U+202A–U+202E ve U+2066–U+2069 (bidi yön denetim karakterleri) metnin ekrandaki
 // yönünü fiilen ters çevirebilir (spoofing vektörü); kullanıcı metninden temizlenir.
@@ -78,6 +100,8 @@ export interface Evaluation {
   predicted_conflicts: number | null;
   labeled_conflicts: number;
   eligible: boolean;
+  /** Zor kabul kuralı (mandatoryFailure) herhangi bir tekrarda çıktıyla eşleşti (backend additive). */
+  mandatory_failure_hit?: boolean;
   threshold: number;
 }
 
@@ -125,7 +149,18 @@ export interface Fixture {
   labeled_conflicts: number;
 }
 
-export interface ExperimentSummary {
+/** Backend'in summary/detail yanıtlarında gönderdiği aday sayıları (E1c/E4). */
+export interface ExperimentCounts {
+  /** Başarıyla tamamlanan aday sayısı (başarısızlar SAYILMAZ). */
+  completed_count: number;
+  failed_count: number;
+  cancelled_count: number;
+  /** completed + failed + cancelled: biten tüm adaylar. */
+  finished_count: number;
+  total_count: number;
+}
+
+export interface ExperimentSummary extends ExperimentCounts {
   id: string;
   spec_id: string;
   status: ExperimentStatus;
@@ -134,8 +169,6 @@ export interface ExperimentSummary {
   started_at: string | null;
   finished_at: string | null;
   frameworks: string[];
-  completed_count: number;
-  total_count: number;
   model_snapshot: string;
 }
 
@@ -154,6 +187,8 @@ export interface Experiment {
   fixture?: Fixture;
   event_count: number;
   candidate_details: Candidate[];
+  /** Backend detail() yanıtı summary bloğunu da gömer (E4: sayaç buradan okunur). */
+  summary?: ExperimentCounts;
 }
 
 export interface ArenaEvent {
@@ -176,8 +211,12 @@ export interface Ranking {
   message?: string;
   winner: string | null;
   ranked: RankedCandidate[];
+  /** Hard gate (şema/F1) geçemeyen adayların framework id'leri. */
   ineligible: string[];
+  /** Ölçüldü ama asgari kalite barajının altında kalanlar. */
   below_quality: string[];
+  /** F-32: koşusu tamamlanmadığı için ölçüm üretilmeyenler (cancelled/failed). */
+  unmeasured: string[];
   min_quality: number;
 }
 

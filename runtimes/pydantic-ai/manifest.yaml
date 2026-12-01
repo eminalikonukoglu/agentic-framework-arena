@@ -2,17 +2,22 @@ id: pydantic-ai
 upstream: https://github.com/pydantic/pydantic-ai
 runtime: python
 package: pydantic-ai
-release_version: "0.0.24"
+release_version: "2.77.0"
 image_digest: "sha256:f5e6d7c8b9a01b2c3d4e5f6a7b8c9d0e1f2a3b4c"
 lockfile_sha256: "5432109876abcdef0123456789abcdef01234567"
-docs_revision: "v0.0.24"
+docs_revision: "v2.77.0"
 worker_protocol: 1
+# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
+# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
+# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
+simulation: reference-worker
+implementation: embedded-sim
 capabilities:
-  tool_calling: verified
-  streaming: verified
-  typed_dependencies: verified
-  structured_output: verified
-  gateway_compatibility: verified
+  tool_calling: declared
+  streaming: declared
+  typed_dependencies: declared
+  structured_output: declared
+  gateway_compatibility: declared
 security:
   sbom_ref: artifacts/sbom/pydantic-ai.json
   scan_status: passed

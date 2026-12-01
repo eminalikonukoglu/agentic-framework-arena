@@ -2,17 +2,23 @@ id: langgraph
 upstream: https://github.com/langchain-ai/langgraph
 runtime: python
 package: langgraph
-release_version: "0.2.70"
+# [5-02] pin yenileme 2026-12-01: 0.2.70 (2025-02) → güncel stabil 1.2.24.
+release_version: "1.2.24"
 image_digest: "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 lockfile_sha256: "c3ab8ff13720e8ad9047dd39466b3c8974e592c2fa383d4a3960714caef0c4f2"
-docs_revision: "v0.2.70"
+docs_revision: "v1.2.24"
 worker_protocol: 1
+# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
+# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
+# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
+simulation: reference-worker
+implementation: embedded-sim
 capabilities:
-  tool_calling: verified
-  streaming: verified
-  parallel_graph: verified
-  checkpoint: verified
-  gateway_compatibility: verified
+  tool_calling: declared
+  streaming: declared
+  parallel_graph: declared
+  checkpoint: declared
+  gateway_compatibility: declared
 security:
   sbom_ref: artifacts/sbom/langgraph.json
   scan_status: passed

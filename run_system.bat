@@ -1,5 +1,7 @@
 @echo off
-setlocal enabledelayedexpansion
+REM Gece dongusu [1-06]: delayed expansion ".env" degerlerindeki "!" karakterlerini
+REM sessizce yutar (sifre bozulmasi). Bat'ta "!degisken!" kullanimi yok — düz expansion yeterli.
+setlocal
 title Agentic Framework Arena - Unified Runner
 
 echo ===============================================================================
@@ -36,7 +38,7 @@ set "PYTHONPATH=%ROOT_DIR%packages\kernel\src;%ROOT_DIR%packages\contracts\pytho
 echo [*] Checking Python environment...
 where python >nul 2>&1
 if %ERRORLEVEL% neq 0 (
-    echo [ERROR] Python not found in PATH! Please install Python 3.11+.
+    echo [ERROR] Python not found in PATH! Please install Python 3.12+.
     pause
     exit /b 1
 )
@@ -49,16 +51,63 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 
+REM --- Gece dongusu [1-01] P0: bagimlilik on-kontrolu (taze klon yolu) ---
+if not exist "%ROOT_DIR%.venv\Scripts\python.exe" (
+    echo [*] .venv bulunamadi - bagimliliklar kuruluyor ^(uv sync^) ...
+    where uv >nul 2>&1
+    if %ERRORLEVEL% equ 0 (
+        pushd "%ROOT_DIR%"
+        uv sync
+        popd
+    ) else (
+        python -m uv sync
+    )
+)
+if not exist "%ROOT_DIR%.venv\Scripts\python.exe" (
+    echo [ERROR] .venv kurulamadi. Manuel kurulum:
+    echo     pip install uv
+    echo     uv sync
+    echo     npx pnpm install
+    echo Ardindan run_system.bat'i tekrar calistirin.
+    pause
+    exit /b 1
+)
+if not exist "%ROOT_DIR%apps\web\node_modules" (
+    echo [*] Web bagimliliklari kuruluyor ^(pnpm install^) ...
+    pushd "%ROOT_DIR%apps\web"
+    call npx pnpm install
+    popd
+)
+
 echo [*] Starting FastAPI Backend on http://127.0.0.1:8080 (supervised: health-probe + auto-restart + logs\api.log) ...
-start "Agentic Arena - API (Port 8080)" cmd /k "cd /d "%ROOT_DIR%" && set "PYTHONPATH=%PYTHONPATH%" && python scripts\supervise_api.py"
+REM Gece dongusu [1-01]: API cocugu VENV yorumlayicisiyla baslatilir — sistem
+REM python'u bagimsizliksiz olabilir; supervisor cocugu sys.executable ile uretir.
+start "Agentic Arena - API (Port 8080)" cmd /k "cd /d "%ROOT_DIR%" && set "PYTHONPATH=%PYTHONPATH%" && "%ROOT_DIR%.venv\Scripts\python.exe" scripts\supervise_api.py"
 
 echo [*] Starting Vite Web UI on http://127.0.0.1:3000 ...
 start "Agentic Arena - Web UI (Port 3000)" cmd /k "cd /d "%ROOT_DIR%apps\web" && npm run dev -- --host 127.0.0.1 --port 3000"
 
-echo [*] Waiting for services to initialize...
-timeout /t 3 /nobreak >nul
+echo [*] Waiting for API health (http://127.0.0.1:8080/healthz) ...
+set /a HEALTH_TRIES=0
+:wait_health
+set /a HEALTH_TRIES+=1
+if %HEALTH_TRIES% gtr 30 goto :health_failed
+timeout /t 2 /nobreak >nul
+curl.exe -s -o NUL -w "%%{http_code}" http://127.0.0.1:8080/healthz | findstr "200" >nul
+if %ERRORLEVEL% neq 0 goto :wait_health
+goto :health_ok
 
-echo [*] Launching web browser to http://localhost:3000 ...
+:health_failed
+echo.
+echo [ERROR] API 60 saniye icinde saglikli hale gelmedi. Teşhis icin:
+echo     logs\api.log        ^(API cikti izi^)
+echo     logs\supervisor.log ^(supervizor yeniden baslatma kayitlari^)
+echo [!] Tarayici acilmadi; "SYSTEM RUNNING" bildirimi YALANDIR ve artik basilmaz.
+pause
+exit /b 1
+
+:health_ok
+echo [*] API saglikli - tarayici aciliyor ...
 start http://localhost:3000
 
 echo.

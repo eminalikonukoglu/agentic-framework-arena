@@ -14,7 +14,8 @@
 
   --text-primary: #E8EAED;
   --text-secondary: #9AA0A6;
-  --text-muted: #80868B;
+  /* E7: koyu paletin subtle/metin-soluk tonu kontrast için ≈#9AA0A6'ya yükseltildi. */
+  --text-muted: #9AA0A6;
 
   --accent-cyan: #8AB4F8;
   --accent-blue: #8AB4F8;
@@ -26,6 +27,7 @@
 
   /* Metin güvenli tonlar + tonal yüzeyler */
   --accent-amber-ink: #FDD663;
+  --accent-amber-soft: rgba(253, 214, 99, 0.10);
   --accent-cyan-soft: rgba(138, 180, 248, 0.14);
   --accent-cyan-line: rgba(138, 180, 248, 0.45);
   --accent-green-soft: rgba(129, 201, 149, 0.12);
@@ -77,6 +79,7 @@
 
   /* Metin güvenli tonlar + tonal yüzeyler (amber metin beyazda 4.5:1 için koyulaşır) */
   --accent-amber-ink: #a56300;
+  --accent-amber-soft: rgba(249, 171, 0, 0.08);
   --accent-cyan-soft: rgba(26, 115, 232, 0.1);
   --accent-cyan-line: rgba(26, 115, 232, 0.35);
   --accent-green-soft: rgba(24, 128, 56, 0.1);
@@ -847,7 +850,8 @@ body {
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 12px;
-  background: var(--scrim);
+  /* E7: scrim (modal karartması) yerine kart zemin değişkeni — önizleme artık arka planı karartmıyor. */
+  background: var(--bg-card-alt);
 }
 
 .task-block-inspector {
@@ -1274,4 +1278,33 @@ body {
   .arena-pareto-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* Popup bildirim (toast) animasyonu — sağ alt köşeden süzülerek gelir. */
+@keyframes arena-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.arena-toast {
+  animation: arena-toast-in 0.18s ease-out;
+}
+
+/* E5: yalnız ekran okuyucuların gördüğü başlıklar için yardımcı sınıf. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }

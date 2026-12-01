@@ -69,14 +69,6 @@
   background: rgba(60, 64, 67, 0.03);
 }
 
-[data-theme="light"] .success-test-flow-node + .success-test-flow-node::before {
-  color: #1a73e8;
-}
-
-[data-theme="light"] .success-test-flow-branches li {
-  color: #188038;
-}
-
-[data-theme="light"] .success-test-flow-branches li + li {
-  color: #d93025;
-}
+/* E7: light temadaki sabit hex kopyaları (#1a73e8, #188038, #d93025) kaldırıldı —
+   bunlar zaten --accent-cyan/--accent-green/--accent-rose değişkenlerinin light
+   değerleriyle birebir aynıydı; değişkenler temayı kendiliğinden çözer. */

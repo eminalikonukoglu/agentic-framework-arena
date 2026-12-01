@@ -2,16 +2,22 @@ id: microsoft-af
 upstream: https://github.com/microsoft/agent-framework
 runtime: python
 package: agent-framework
-release_version: "0.1.0"
+# [5-01] 0.1.0 PyPI'da HİÇ YOKTU (ilk sürüm 1.0.0b251001) → güncel stabil 1.26.0.
+release_version: "1.26.0"
 image_digest: "sha256:b1a2c3d4e5f60718293a4b5c6d7e8f9012345678"
 lockfile_sha256: "9876543210abcdef0123456789abcdef01234567"
-docs_revision: "v0.1.0"
+docs_revision: "v1.26.0"
 worker_protocol: 1
+# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
+# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
+# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
+simulation: reference-worker
+implementation: embedded-sim
 capabilities:
-  tool_calling: verified
-  streaming: verified
-  workflow_executor: verified
-  gateway_compatibility: verified
+  tool_calling: declared
+  streaming: declared
+  workflow_executor: declared
+  gateway_compatibility: declared
 security:
   sbom_ref: artifacts/sbom/microsoft-af.json
   scan_status: passed

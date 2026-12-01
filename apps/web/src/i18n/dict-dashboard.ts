@@ -25,15 +25,28 @@ export const DICT_DASHBOARD: Record<string, string> = {
   "Tüm framework'ler aynı görevi, aynı kilitli modeli (örn. gemini-1.5-pro) ve aynı araç yetkilerini kullanır. Hiçbir framework'e özel sistem prompt avantajı tanınmaz.":
     "All frameworks use the same task, the same locked model (e.g. gemini-1.5-pro) and the same tool permissions. No framework is granted a system prompt advantage.",
   "Sistem Durumu": "System Status",
+  // E5: sayfa başlığı (sr-only h1)
+  "Agentic Arena Genel Bakış": "Agentic Arena Overview",
   "● API ": "● API ",
   "çalışıyor": "running",
   "denetleniyor…": "checking…",
+  "yanıt vermiyor": "not responding",
+  "API çalışıyor": "API is running",
+  "API yanıt vermiyor": "API is not responding",
   "Benchmark verisi bütünlüğü": "Benchmark data integrity",
   "framework işçisi": "framework workers",
   "✓ AI görev tasarımı yapılandırıldı": "✓ AI task design configured",
   "AI görev tasarımı için ARENA_DESIGN_MODEL / ARENA_DESIGN_API_KEY tanımlı değil (demo görev kullanılabilir)":
     "ARENA_DESIGN_MODEL / ARENA_DESIGN_API_KEY not set for AI task design (demo task available)",
   "Son Deneyler": "Recent Experiments",
+  // Son Deneyler sayfalama
+  "Toplam": "Total",
+  "deney": "experiments",
+  "Sayfa": "Page",
+  "← Önceki": "← Previous",
+  "Sonraki →": "Next →",
+  "Önceki sayfa": "Previous page",
+  "Sonraki sayfa": "Next page",
   "Henüz deney yok. Görev Stüdyosu'ndan başlatın.": "No experiments yet. Start one from the Task Studio.",
   "Arena": "Arena",
   "Karşılaştır": "Compare",

@@ -130,7 +130,20 @@ def test_state_file_grows_no_more_via_terminal_events(tmp_path, monkeypatch):
                 break
             time.sleep(0.5)
         state.flush_now()
-        persisted = json.loads((tmp_path / "arena_state.json").read_text(encoding="utf-8"))
+        # [10-03] flush_now ile finalize arasındaki yarış durumunda tek okuma
+        # kırılgandı (koşu-1'de girmişti); disk durumuna kadar bekleyen okuma.
+        deadline = time.time() + 15
+        persisted: dict = {}
+        while time.time() < deadline:
+            try:
+                persisted = json.loads((tmp_path / "arena_state.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                time.sleep(0.1)
+                continue
+            stored_candidate = persisted.get("experiments", {}).get(exp["id"], {})
+            if stored_candidate.get("events_offloaded") is True and stored_candidate.get("events") == []:
+                break
+            time.sleep(0.1)
         stored = persisted["experiments"][exp["id"]]
         assert stored.get("events_offloaded") is True
         assert stored["events"] == []

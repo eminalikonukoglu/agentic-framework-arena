@@ -39,11 +39,16 @@ def now_iso() -> str:
 
 
 _WIN_PATH_RE = re.compile(r"[A-Za-z]:\\(?:[^\\:\s\"']+\\)*[^\\:\s\"']*")
+# REV-3 D6: POSIX mutlak yolları da kapa. Baştaki '/' için kötde-olumsuzluk URL'leri
+# ("https://...", "a/b" oranı) ve çift eğik çizgiyi dışarıda tutar; en az iki segment
+# şartını altta arama (lookahead) sağlar.
+_POSIX_PATH_RE = re.compile(r"(?<![\w/:])/(?=[\w.\-]+/[\w.\-]+)[\w.\-]+(?:/[\w.\-]+)*")
 
 
 def _mask_paths(text: str) -> str:
-    """Strip local filesystem paths from error text before it reaches clients/logs."""
-    return _WIN_PATH_RE.sub("<path>", text)
+    """Strip local filesystem paths (Windows + POSIX, REV-3 D6) from error text."""
+    masked = _WIN_PATH_RE.sub("<path>", text)
+    return _POSIX_PATH_RE.sub("<path>", masked)
 
 
 class ArenaState:
@@ -122,6 +127,39 @@ class ArenaState:
                 migrated = self._finalize_terminal_offload(exp) or migrated
         if migrated:
             self.save()  # sync (pre-serve): persist the slimmed state immediately
+        self._sweep_orphan_sidecars()
+
+    def _sweep_orphan_sidecars(self) -> None:
+        """[3-06/10-08] Öksüz sidecar GC (boot-time, best-effort).
+
+        Terminal offload her deneye iki sidecar yazar (events/, candidates/);
+        deney state'ten silindiğinde dosyaları kalıyordu — 3.079 dosya/58 MB
+        birikimi sınırsızdı. Burada yalnız KARŞILIĞI OLMAYAN dosyalar silinir
+        (meşru offload'lara dokunulmaz); 1 saatten yeni .tmp kalıntıları da
+        temizlenir (devam eden bir yazının sırtına basmamak için yaş eşiği var).
+        """
+        if self.state_file is None:
+            return
+        removed = 0
+        for subdir in ("events", "candidates"):
+            directory = self.state_file.parent / subdir
+            if not directory.is_dir():
+                continue
+            for path in directory.iterdir():
+                try:
+                    if path.suffix == ".tmp":
+                        if time.time() - path.stat().st_mtime > 3600:
+                            path.unlink(missing_ok=True)
+                            removed += 1
+                        continue
+                    if path.suffix != ".json" or path.stem in self.experiments:
+                        continue
+                    path.unlink(missing_ok=True)
+                    removed += 1
+                except OSError:
+                    continue  # kilitlemiş dosya/kota: sessizce geç, koşuyu etkileme
+        if removed:
+            logger.info("öksüz sidecar temizliği: %d dosya silindi (%s)", removed, self.state_file.parent)
 
     def save(self) -> None:
         """Schedule a debounced background persist. Never raises, never blocks on I/O.
@@ -237,7 +275,9 @@ class ArenaState:
                 time.sleep(min(0.8, 0.05 * (2**attempt)))  # 50→800 ms backoff (thread-side)
         # All retries failed: keep the dirty flag so the sweeper retries later.
         self.persist_healthy = False
-        self.last_persist_error = f"{type(last_exc).__name__}: {last_exc}"
+        # REV-3 D6: kalıcılık hata metni istemciye (/readyz, /v1/system/status)
+        # yansıdığı için yerel yollar maskelenir.
+        self.last_persist_error = _mask_paths(f"{type(last_exc).__name__}: {last_exc}")
         logger.error("state persist failed after 5 attempts: %s", self.last_persist_error)
         self._dirty.set()
 
@@ -474,10 +514,20 @@ class ArenaState:
                     items = [e for e in data.get("events", []) if e["seq"] > after][:limit]
                 except (OSError, ValueError):
                     items = []
-            return {"events": json.loads(json.dumps(items, default=str)), "last_seq": exp.get("event_seq", 0)}
+            return {
+                "events": json.loads(json.dumps(items, default=str)),
+                "last_seq": exp.get("event_seq", 0),
+                # [3-02] İmleç sözleşmesi: okuyucu yalnız DÖNDÜRÜLEN son olaya ilerler;
+                # limit kesmesinde başa (last_seq) zıplamak aradaki olayları kalıcı kaybettirirdi.
+                "next_seq": items[-1]["seq"] if items else after,
+            }
         with self.lock:
             items = [e for e in exp.get("events", []) if e["seq"] > after][:limit]
-            return {"events": json.loads(json.dumps(items, default=str)), "last_seq": exp.get("event_seq", 0)}
+            return {
+                "events": json.loads(json.dumps(items, default=str)),
+                "last_seq": exp.get("event_seq", 0),
+                "next_seq": items[-1]["seq"] if items else after,
+            }
 
     # ------------------------------------------------------------------ lifecycle
     def build(self, exp: dict[str, Any], frameworks: list[str]) -> list[str]:
@@ -601,7 +651,8 @@ class ArenaState:
             exp = self.experiments.get(exp_id)
             if exp and exp["status"] in ACTIVE:
                 exp["status"] = "failed"
-                exp["error"] = f"Orkestratör beklenmedik şekilde sonlandı: {type(exc).__name__}: {exc}"
+                # REV-3 D6: hata metni istemciye yansıyabilir → yollar maskelenir.
+                exp["error"] = _mask_paths(f"Orkestratör beklenmedik şekilde sonlandı: {type(exc).__name__}: {exc}")
                 exp["finished_at"] = now_iso()
         self.save()
 
@@ -878,7 +929,12 @@ class ArenaState:
             "cached_prompt_tokens": 0,
             "requests": 0,
         }
-        usage_source: str | None = None
+        # REV-3 D2: kullanım kaynağı son tekrardan EZİLMEZ; tüm tekrarların
+        # kaynakları birleştirilir (tümü 0 çağrı → "none", karışık → "mixed",
+        # aksi tek kaynak). Model çağrısı yapmayan tekrar kaynağa katkı vermez.
+        usage_sources: set[str] = set()
+        # D5: experiment kaydına create_experiment'te yerleştirilen kabul kuralı.
+        acceptance_rule = exp.get("acceptance_rule") or None
 
         def on_event(record: dict[str, Any]) -> None:
             self.add_event(exp, fw, record["type"], record["payload"])
@@ -895,10 +951,19 @@ class ArenaState:
                 break
             ok = result["error"] is None
             score = (
-                runner.score_output(result["output"], fixture["labeled_conflicts"], exp["threshold"])
+                runner.score_output(result["output"], fixture["labeled_conflicts"], exp["threshold"], acceptance_rule)
                 if ok
-                else runner.score_output(None, fixture["labeled_conflicts"], exp["threshold"])
+                else runner.score_output(None, fixture["labeled_conflicts"], exp["threshold"], acceptance_rule)
             )
+            rep_error = result["error"]
+            # D5-a: zorunlu başarısızlık terimlerinden herhangi biri çıktıda göründüyse
+            # bu tekrar FAIL sayılır; mesajda yalnız İSABET EDEN terim(ler) gösterilir.
+            if ok and score.get("mandatory_failure_hit"):
+                ok = False
+                rep_error = (
+                    "Kabul kuralı ihlali: mandatoryFailure terimi çıktıda bulundu"
+                    f" ({', '.join(score.get('mandatory_failure_terms_hit') or [score.get('mandatory_failure_term', '')])})."
+                )
             # Exact usage for this repetition, recorded by the Model Gateway ledger (ADR-0006).
             ledger_usage = result["usage"]
             tokens = ledger_usage["total_tokens"]
@@ -907,8 +972,9 @@ class ArenaState:
             usage_totals["reasoning_tokens"] += ledger_usage.get("reasoning_tokens") or 0
             usage_totals["cached_prompt_tokens"] += ledger_usage.get("cached_prompt_tokens") or 0
             usage_totals["requests"] += ledger_usage["requests_count"]
-            usage_source = ledger_usage["usage_source"] if ledger_usage["requests_count"] else "none"
-            reps.append({"ok": ok, "score": score, "tokens": tokens, "duration_ms": result["duration_ms"], "error": result["error"]})
+            if ledger_usage["requests_count"]:
+                usage_sources.add(ledger_usage["usage_source"])
+            reps.append({"ok": ok, "score": score, "tokens": tokens, "duration_ms": result["duration_ms"], "error": rep_error})
             if repetition == 1:
                 all_events = result["events"]
             with self.lock:
@@ -945,8 +1011,21 @@ class ArenaState:
                 "labeled_conflicts": last["labeled_conflicts"],
                 "eligible": all(r["score"]["eligible"] for r in reps),
                 "criteria": last["criteria"],
+                # Gece döngüsü geliştirmesi: hard-gate izi üst düzeyde de taşınır;
+                # UI "zorunlu başarısızlık tetiklendi" bilgisini criteria'yı
+                # taramadan doğrudan görür (herhangi bir tekrarda isabet = True).
+                "mandatory_failure_hit": any(
+                    bool(r["score"].get("mandatory_failure_hit")) for r in reps
+                ),
                 "threshold": exp["threshold"],
             }
+            # REV-3 D2: tekrarlar arası kaynak birleştirme.
+            merged_source = (
+                "none"
+                if not usage_sources
+                else next(iter(sorted(usage_sources))) if len(usage_sources) == 1
+                else "mixed"
+            )
             cand["usage"] = {
                 # exact totals across all repetitions, straight from the gateway ledger (ADR-0006)
                 "total_tokens": usage_totals["prompt_tokens"] + usage_totals["completion_tokens"],
@@ -955,17 +1034,23 @@ class ArenaState:
                 "reasoning_tokens": usage_totals["reasoning_tokens"],
                 "cached_prompt_tokens": usage_totals["cached_prompt_tokens"],
                 "requests": usage_totals["requests"],
-                "source": usage_source or "unknown",
-                "exact": (usage_source or "unknown") in EXACT_USAGE_SOURCES or usage_source == "none",
+                "source": merged_source,
+                "exact": not usage_sources or all(s in EXACT_USAGE_SOURCES for s in usage_sources),
                 "note": (
                     "İşçi hiç model çağrısı yapmadı; LLM token tüketimi kesin olarak 0."
-                    if (usage_source or "") == "none"
-                    else "Token değerleri Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006); tahmin içermez."
+                    if merged_source == "none"
+                    else (
+                        "Tekrarlar farklı kullanım kaynak tipi içerdiği için kaynak 'mixed' olarak raporlanır;"
+                        " değerler Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006)."
+                        if merged_source == "mixed"
+                        else "Token değerleri Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006); tahmin içermez."
+                    )
                 ),
             }
             cand["duration_ms"] = round(cand["measured"]["median_duration_ms"], 3)
             cand["telemetry"] = runner.build_telemetry(all_events)
-            cand["error"] = next((r["error"] for r in reps if r["error"]), None)
+            # REV-3 D6: aday hata metni istemciye yansıyabilir → yollar maskelenir.
+            cand["error"] = _mask_paths(next((r["error"] for r in reps if r["error"]), None) or "") or None
             cand["status"] = "completed" if successes else "failed"
             runner.normalize_scores([self.candidates[c] for c in exp["candidates"]])
         self.add_event(

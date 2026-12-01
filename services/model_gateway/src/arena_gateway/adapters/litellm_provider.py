@@ -1,6 +1,7 @@
 """LiteLLM and OpenAI-compatible live Provider Adapter (F1.4, F1.5, ADR-003)."""
 
 from datetime import datetime, timezone
+import asyncio
 import time
 from typing import Any, AsyncIterator
 import httpx
@@ -9,6 +10,13 @@ from arena_gateway.domain.token_counter import count_tokens
 from arena_kernel.errors import ArenaError
 
 _PROBE_CAPABILITIES = ("tool_calling", "streaming", "structured_output", "usage_reporting")
+
+# Küçük retry politikası (C3): yalnız 429/5xx ve ağ hataları yeniden denenir;
+# en fazla 2 EK deneme, üstel backoff (1-2-4 sn) ve sunucunun Retry-After
+# başlığına saygı (başlık varsa onun değeri kullanılır).
+_RETRY_MAX_EXTRA_ATTEMPTS = 2
+_RETRY_BACKOFF_SCHEDULE_SECONDS = (1.0, 2.0, 4.0)
+_RETRYABLE_STATUS_CODES = (429, 500, 502, 503)
 
 
 class LiveProviderAdapter:
@@ -53,8 +61,15 @@ class LiveProviderAdapter:
         temperature: float = 0.2,
         max_tokens: int = 4096,
         tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Perform non-streaming completion measuring latency and extracting token usage."""
+        """Perform non-streaming completion measuring latency and extracting token usage.
+
+        ``max_tokens`` serbestçe geçilebilir (task-design üst bandı 8000'e kadar).
+        Retryable 429/5xx ve ağ hataları yukarıdaki küçük retry politikasıyla
+        tüketilir; ``finish_reason == "length"`` yanıtı ayırt edilebilir
+        ``TRUNCATED_OUTPUT`` hatasına dönüşür.
+        """
         start_time = time.monotonic()
         headers = {
             "Authorization": f"Bearer {self._api_key}",
@@ -68,30 +83,66 @@ class LiveProviderAdapter:
         }
         if tools:
             payload["tools"] = tools
+        if response_format is not None:
+            payload["response_format"] = response_format
 
         async with httpx.AsyncClient(timeout=self.timeout) as client:
-            try:
-                response = await client.post(
-                    f"{self.base_url}/chat/completions",
-                    headers=headers,
-                    json=payload,
-                )
-            except httpx.RequestError as exc:
-                raise ArenaError(
-                    code="GATEWAY_PROVIDER_UNREACHABLE",
-                    message=f"Failed to communicate with provider: {exc}",
-                    retryable=True,
-                )
+            attempt = 0  # harcanan EK deneme sayısı
+            while True:
+                try:
+                    response = await client.post(
+                        f"{self.base_url}/chat/completions",
+                        headers=headers,
+                        json=payload,
+                    )
+                except httpx.RequestError as exc:
+                    if attempt >= _RETRY_MAX_EXTRA_ATTEMPTS:
+                        raise ArenaError(
+                            code="GATEWAY_PROVIDER_UNREACHABLE",
+                            message=f"Failed to communicate with provider: {exc}",
+                            retryable=True,
+                        ) from exc
+                    await asyncio.sleep(self._retry_delay(attempt, None))
+                    attempt += 1
+                    continue
 
-        if response.status_code != 200:
-            raise ArenaError(
-                code="GATEWAY_PROVIDER_ERROR",
-                message=f"Provider returned error status {response.status_code}: {response.text}",
-                retryable=response.status_code in (429, 500, 502, 503),
-            )
+                if response.status_code == 200:
+                    break
+
+                if response.status_code == 400 and "response_format" in payload:
+                    # Sağlayıcı response_format'ı tanımıyorsa sessizce yok say
+                    # (C4): yalın gövdeyle bir kez tekrar dene (ek deneme hakkı harcanmaz).
+                    payload.pop("response_format")
+                    continue
+
+                if response.status_code in _RETRYABLE_STATUS_CODES and attempt < _RETRY_MAX_EXTRA_ATTEMPTS:
+                    await asyncio.sleep(self._retry_delay(attempt, response.headers.get("Retry-After")))
+                    attempt += 1
+                    continue
+
+                raise ArenaError(
+                    code="GATEWAY_PROVIDER_ERROR",
+                    message=f"Provider returned error status {response.status_code}: {response.text}",
+                    retryable=response.status_code in _RETRYABLE_STATUS_CODES,
+                    details={"status": response.status_code},
+                )
 
         data = response.json()
         latency_ms = (time.monotonic() - start_time) * 1000
+
+        choices = data.get("choices") or []
+        finish_reason = str((choices[0] or {}).get("finish_reason")) if choices else "None"
+        if finish_reason == "length":
+            # Çıktı max_tokens'ta kesildi: gizlice kısa içerik döndürme yerine
+            # çağıranın ayırt edebileceği ayrık hata (task-design: DESIGN_TRUNCATED).
+            raise ArenaError(
+                code="TRUNCATED_OUTPUT",
+                message=(
+                    f"Provider output was truncated for model '{self.model_id}' "
+                    "(finish_reason=length); reduce the requested output size."
+                ),
+                retryable=False,
+            )
 
         raw_usage = data.get("usage", {})
         prompt_text = "".join(str(m.get("content", "")) for m in messages)
@@ -122,3 +173,19 @@ class LiveProviderAdapter:
             "usage": usage,
             "latency_ms": latency_ms,
         }
+
+    @staticmethod
+    def _retry_delay(attempt_index: int, retry_after_header: str | None) -> float:
+        """Retry gecikmesi: sayısal ``Retry-After`` başlığına saygı; yoksa üstel
+        backoff takvimi (1-2-4 sn). HTTP-date biçimli başlıklar desteklenmez,
+        o durumda takvime düşer."""
+        if retry_after_header:
+            try:
+                value = float(retry_after_header)
+            except ValueError:
+                pass  # sayısal değil (ör. HTTP-date): üstel backoff'a düş
+            else:
+                if value >= 0:
+                    return value
+        schedule = _RETRY_BACKOFF_SCHEDULE_SECONDS
+        return schedule[min(attempt_index, len(schedule) - 1)]

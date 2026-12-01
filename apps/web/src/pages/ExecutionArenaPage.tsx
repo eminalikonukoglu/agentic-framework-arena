@@ -54,6 +54,13 @@ export function ExecutionArenaPage() {
     else if (fallbackCandidate) setFallbackNotice(true);
   }, [fallbackCandidate, chosen]);
 
+  // E4: deney değişince bayat seçim, olay filtresi ve "tümünü göster" durumu sıfırlanır.
+  useEffect(() => {
+    setSelectedId(null);
+    setEventFilter("all");
+    setShowAllEvents(false);
+  }, [expId]);
+
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
   const [showAllEvents, setShowAllEvents] = useState(false);
@@ -122,8 +129,42 @@ export function ExecutionArenaPage() {
     </div>
   );
 
+  // E4: bayat/silinmiş deney kimliğinde dost boş-durum kartı — çıplak hata balonu yerine
+  // "silinmiş olabilir" açıklaması ve doğrudan deney seçici gösterilir.
+  // Kart yalnız liste yüklenmiş, hatasız VE detay çekimi de başarısızken (404) çizilir:
+  // henüz yüklenmekte olan geçerli bir deney için yanlış uyarı çıkmaz.
+  const staleExperiment = Boolean(error) && !listLoading && !listError && list.length > 0
+    && !experiment && !list.some((e) => e.id === expId);
+  if (staleExperiment) return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <PageHeader eyebrow={t("AŞAMA 3 · ÇALIŞTIRMA ARENASI VE TELEMETRİ")} title={t("Çalıştırma Arenası")} description={t("Framework çalışmalarını ve ajan iletişim telemetrisini canlı izleyin.")} />
+      <section className="arena-card arena-card-pad" role="status">
+        <h2 className="arena-card-title">{t("Bu deney listede bulunamadı")}</h2>
+        <p style={{ color: THEME.muted, margin: "8px 0 14px" }}>
+          {t("Deney silinmiş veya kalıcı arşive taşınmış olabilir. Aşağıdaki seçiciden başka bir deney seçin.")}
+        </p>
+        <div style={{ maxWidth: 440 }}>
+          <ExperimentPicker list={list} value={expId} onChange={setChosen} />
+        </div>
+      </section>
+    </div>
+  );
+
   const status = experiment?.status;
-  const completedCount = candidates.filter((c) => c.status === "completed" || c.status === "failed").length;
+  // E4: "Tamamlandı" sayacı backend'in summary.completed_count'ından okunur —
+  // başarısız adaylar artık tamamlanmış gibi SAYILMAZ (eski yerel sayım ikisini birden sayıyordu).
+  // detail() summary göndermezse aynı anlamda yerel sayıma düşer.
+  const completedCount = experiment?.summary?.completed_count
+    ?? candidates.filter((c) => c.status === "completed").length;
+  // [4-10] usage_source etiketi: "kesin / türetilmiş / mock" ayrımı kullanıcıya görünür olur.
+  const USAGE_SOURCE_LABEL: Record<string, string> = {
+    provider_reported: "Sağlayıcı raporu (tam)",
+    derived: "BPE türetilmiş",
+    measured: "Mock ölçümü",
+    estimated: "Tahminî",
+    mixed: "Karışık",
+    none: "Kayıt yok",
+  };
   const totalTokens = candidates.reduce((sum, c) => sum + (c.usage?.total_tokens ?? 0), 0);
   const totalMsgs = telemetry.links.reduce((s, l) => s + l.messages, 0);
   const totalHandoffs = telemetry.links.reduce((s, l) => s + l.handoffs, 0);
@@ -223,6 +264,11 @@ export function ExecutionArenaPage() {
         {task?.successCriteria?.metric ? <SuccessTestFlow criteria={task.successCriteria} benchmark={task.benchmarkPlan} /> : null}
       </section>
 
+      {/* Dürüst konumlandırma (D3 notuyla uyumlu): koşular simülasyon işçisiyle yürütülür. */}
+      <p role="note" style={{ color: THEME.muted, fontSize: 11.5, margin: 0 }}>
+        {t("Bu koşular referans işçi simülasyonuyla yürütülür; gerçek SDK entegrasyonu ADR-004 kapsamındadır.")}
+      </p>
+
       <div className="arena-framework-detail-grid">
         <section className="arena-card">
           <div className="arena-card-header">
@@ -254,7 +300,7 @@ export function ExecutionArenaPage() {
                     {c.id ? `#${c.id.slice(-8)}` : "—"} · {c.usage ? `${c.usage.total_tokens.toLocaleString(locale)} tok` : "—"}
                   </small>
                   <small className="arena-mono" style={{ fontSize: 10.5, textAlign: "right", fontWeight: 700, color: c.evaluation ? (c.evaluation.eligible ? THEME.green : THEME.red) : THEME.muted }} title={t("Net koşu süresi (işçi süresi; duvar saatinden farklıdır)")}>
-                    {c.evaluation ? `${t("TEST")} ${c.evaluation.eligible ? "GEÇTİ" : "KALDI"} · F1 ${c.evaluation.conflict_f1.toFixed(2)}` : `${t("Net koşu: ")}${fmtDuration(c.duration_ms)}`}
+                    {c.evaluation ? `${t("TEST")} ${c.evaluation.eligible ? t("GEÇTİ") : t("KALDI")} · F1 ${c.evaluation.conflict_f1.toFixed(2)}` : `${t("Net koşu: ")}${fmtDuration(c.duration_ms)}`}
                   </small>
                   <div style={{ gridColumn: "1/-1", height: 3, background: THEME.lineSubtle, borderRadius: 999, overflow: "hidden", marginTop: 2 }}>
                     <div style={{ width: `${pct}%`, height: "100%", background: failed ? THEME.red : isDone ? THEME.green : THEME.cyan, transition: "width .3s ease" }} />
@@ -274,7 +320,7 @@ export function ExecutionArenaPage() {
                   <span style={{ fontSize: 11.5, fontWeight: 500, color: THEME.muted, marginLeft: 8 }}>{t("· Yerel Akış")}</span>
                 </h2>
                 <span style={{ fontSize: 11.5, fontWeight: 600, color: selected.status === "completed" ? THEME.green : selected.status === "failed" ? THEME.red : THEME.cyan }}>
-                  ● {selected.status === "completed" ? t("Tamamlandı") : selected.status === "failed" ? t("Başarısız") : selected.status === "cancelled" ? t("İptal") : selected.status === "running" ? t("İşleniyor") : t("Sırada")}
+                  ● {selected.status === "completed" ? t("Tamamlandı") : selected.status === "failed" ? t("Başarısız") : selected.status === "cancelled" ? t("İptal edildi") : selected.status === "running" ? t("İşleniyor") : t("Sırada")}
                 </span>
               </div>
               <div style={{ backgroundColor: THEME.panelAlt, backgroundImage: "radial-gradient(var(--dot-grid) 0.8px, transparent 0.8px)", backgroundSize: "18px 18px", padding: 14 }}>
@@ -452,6 +498,20 @@ export function ExecutionArenaPage() {
                 label={t("Prompt / Yanıt (ledger)")}
                 value={`${selected.usage.prompt_tokens.toLocaleString(locale)} / ${(selected.usage.completion_tokens ?? 0).toLocaleString(locale)}`}
                 color={THEME.cyan}
+              />
+            )}
+            {!!selected?.usage?.cached_prompt_tokens && (
+              <KVRow
+                label={t("Önbellek okuması (ledger)")}
+                value={selected.usage.cached_prompt_tokens.toLocaleString(locale)}
+                color={THEME.cyan}
+              />
+            )}
+            {selected?.usage?.source && (
+              <KVRow
+                label={t("Kullanım kaynağı")}
+                value={t(USAGE_SOURCE_LABEL[selected.usage.source] ?? selected.usage.source)}
+                color={THEME.muted}
               />
             )}
             <KVRow label={t("Aktif Ajan Sayısı")} value={telemetry.agents.length} />

@@ -34,7 +34,10 @@ export type FlowBlock = {
 };
 
 export type FlowEdge = { from: string; to: string; kind: "normal" | "yes" | "no" | "feedback" | "error" };
-export type TaskFlow = { blocks: FlowBlock[]; edges: FlowEdge[] };
+/** Her görev akışının kimliği ZORUNLUDUR: oluşturan her yol (makeTaskFlow/emptyFlow)
+ *  UUID üretir; eski taslakların id garantisi okuma anında normalizeSnapshot'a
+ *  (pipelineStorage.ts normalizeFlow) aittir. */
+export type TaskFlow = { id: string; blocks: FlowBlock[]; edges: FlowEdge[] };
 
 export const EDGE_LABELS = { normal: "Normal", yes: "Evet", no: "Hayır", feedback: "Geri besleme", error: "Hata" } as const;
 export const BLOCK_LIMIT = 16;
@@ -51,6 +54,11 @@ export function makeBlock(type: BlockType, index: number, label: string = BLOCK_
   };
 }
 
+/** Boş ama kimlikli akış: sayfa ilk açılışı, "Yeni Görev" sıfırlaması vb. için. */
+export function emptyFlow(): TaskFlow {
+  return { id: crypto.randomUUID(), blocks: [], edges: [] };
+}
+
 export function makeTaskFlow(labels: string[]): TaskFlow {
   const blocks = labels.map((name, index) => {
     const [prefix, ...parts] = name.split(":");
@@ -59,6 +67,7 @@ export function makeTaskFlow(labels: string[]): TaskFlow {
     return makeBlock(type, index, typed ? parts.join(":").trim() || BLOCK_TYPES[type] : name);
   });
   return {
+    id: crypto.randomUUID(),
     blocks,
     edges: blocks.slice(1).map((block, index) => ({ from: blocks[index]!.id, to: block.id, kind: "normal" })),
   };

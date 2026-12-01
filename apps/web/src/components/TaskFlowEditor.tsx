@@ -223,7 +223,7 @@ export function TaskFlowEditor({
               placeholder={active.type === "llm" ? t("Model, prompt ve beklenen çıktı") : active.type === "loop" ? t("Çıkış koşulu ve azami tekrar") : t("Girdi, davranış veya çıkış koşulu")} />
           </label>
           <div><button className="arena-btn" type="button" disabled={disabled} onClick={() => {
-            onChange({ blocks: flow.blocks.filter(({ id }) => id !== active.id), edges: flow.edges.filter(({ from, to }) => from !== active.id && to !== active.id) });
+            onChange({ ...flow, blocks: flow.blocks.filter(({ id }) => id !== active.id), edges: flow.edges.filter(({ from, to }) => from !== active.id && to !== active.id) });
             setActiveId("");
             if (source === active.id) setSource("");
           }}>{t("Bloğu Sil")}</button></div>

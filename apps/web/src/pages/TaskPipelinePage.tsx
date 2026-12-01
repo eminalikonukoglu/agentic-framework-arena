@@ -1,18 +1,31 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FRAMEWORKS_DATA, THEME } from "../data/mockData";
-import { PageHeader, GenerationProgress, Modal } from "../components/UI";
+import { GenerationProgress, Modal } from "../components/UI";
+import { showNotice } from "../components/Toast";
 import { SuccessTestFlow } from "../components/SuccessTestFlow";
-import { TaskQuestionnaire, type TaskQuestion } from "../components/TaskQuestionnaire";
+import { TaskQuestionnaire, OTHER_SENTINEL, type TaskQuestion } from "../components/TaskQuestionnaire";
 import { TaskFlowEditor } from "../components/TaskFlowEditor";
-import { flowContext, makeTaskFlow, type TaskFlow } from "../components/taskFlow";
+import { emptyFlow, flowContext, makeTaskFlow, type TaskFlow } from "../components/taskFlow";
 import { FRAMEWORK_PIPELINES } from "../data/frameworkRuns";
-import { ApiError, FRAMEWORK_IDS, post, rememberExperiment, stripBidi } from "../api/client";
 import {
+  ApiError,
+  FRAMEWORK_IDS,
+  api,
+  isActive,
+  post,
+  rememberExperiment,
+  stripBidi,
+  type ExperimentStatus,
+} from "../api/client";
+import {
+  PIPELINE_STEP_KEYS,
   clearPipelineSnapshot,
   loadHistory,
   loadPipelineSnapshot,
+  normalizeSnapshot,
   pushHistory,
+  removeHistoryEntry,
   savePipelineSnapshot,
   type HistoryEntry,
 } from "../api/pipelineStorage";
@@ -26,110 +39,280 @@ const SAMPLE_OBJECTIVES = [
   "REST API şemasına göre uç nokta sınır değerlerini test eden JSON senaryoları hazırla.",
 ];
 
-const TASK_STEPS = [
+/** "Kapsamlı Demo Görevi" görev tanımı: tuzaklı, çok kısıtlı sözleşme denetimi.
+ *  Framework'leri kalite (çelişki F1 sayım disiplini), hız ve token eksenlerinde
+ *  gerçekten ayırmak için tasarlandı; düz demo görevinden belirgin şekilde zor. */
+const ADVANCED_DEMO_OBJECTIVE = `Kurumsal sözleşme denetimi (kapsamlı): 6 dokümanlık sözleşme dosyasını (ana sözleşme, takvim revizyonu, SLA taahhüdü, operasyon el kitabı ekleri, ödeme ve ceza koşulları, satın alma onay yazısı) çapraz okuyarak tüm GERÇEK çelişkileri tespit et ve kanıtlı bir denetim raporu üret.
+
+Başarım koşulları:
+1. Çıktı JSON: {"conflicts":[{"aspect","detail"}],"review","status":"completed"}.
+2. Her çelişki: AYNI konuda iki farklı beyan (teslim tarihi, bütçe, sorumlu birim, SLA yanıt süresi, destek kapsamı, gecikme cezası, ödeme vadesi, sözleşme süresi, rapor sıklığı) ve hangi dokümanlardan geldiği.
+3. Sahte çelişki yasağı — şunlar raporlanmaz: farklı konulardaki benzer değerler (Faz 1 vs Faz 2 teslim tarihi, bütçe vs teminat mektubu, uptime hedefi vs faturalandırma doğruluğu), para birimi farkı (USD bütçe vs EUR teminat), tutarlı aritmetik (birim fiyat × m² = toplam bedel), belge meta verisi (revizyon tarihleri, onay damgaları).
+4. Deduplikasyon: aynı çelişkiyi birden çok doküman çiftiyle tekrar saymak yasak; her konudan tek kayıt.
+5. Bir doküman diğerini "revizyonla güncellediğini" söylüyorsa bile değerler farklıysa ÇELİŞKİDİR.
+6. Rapor bölümü: her çelişki için kanıt cümlesi, risk derecesi (yüksek/orta) ve çözüm önerisi; en sonda toplam çelişki sayısı.`;
+
+// B1: adım anahtarlarının doğruluk kaynağı pipelineStorage'daki beyaz listedir;
+// sayfa tipi oradan türetilir — normalizeSnapshot ile asla sürüklenmez.
+type Step = (typeof PIPELINE_STEP_KEYS)[number];
+
+const TASK_STEPS: readonly { key: Step; label: string }[] = [
   { key: "prompt", label: "1. Görev Tanımı ve Netleştirme" },
   { key: "pipeline", label: "2. Pipeline Oluştur" },
   { key: "criteria", label: "3. Başarı Kriteri Tasarımı" },
-] as const;
+];
 
-type Step = (typeof TASK_STEPS)[number]["key"];
+// B5: başlatma aşamalarının istemci tarafı zaman aşımları (ms).
+// metadata / onay / deney kaydı: hafif kontrol-uçu yazmaları — 20 sn aşırı yük payı bırakır.
+// build: işçi hazırlığı soğuk başlangıçta iskelet/paket kurulumuyla dakikalar sürebilir — 180 sn.
+// run: uç nokta koşuyu arka plana alıp hemen döner — 60 sn pay yeterlidir.
+const METADATA_TIMEOUT_MS = 20_000;
+const BUILD_TIMEOUT_MS = 180_000;
+const RUN_TIMEOUT_MS = 60_000;
+// Deney durum kontrolü: amaç yalnızca durum öğrenmek olan kısa okuma.
+const RESUME_CHECK_TIMEOUT_MS = 10_000;
+
+// ---- B5: başlatma zinciri resume ilerlemesi (sessionStorage — sekme kapanınca temizlenir) ----
+
+interface LaunchProgress {
+  /** İlerlemenin ait olduğu görev: taskData özeti — görev değiştiyse bayat ilerleme atılır. */
+  fingerprint: string;
+  projectId?: string;
+  specId?: string;
+  /** Onay isteği için gerekli: spec oluşturulurken dönen kanonik özet. */
+  specHash?: string;
+  experimentId?: string;
+}
+const LAUNCH_PROGRESS_KEY = "arena.pipeline.launchProgress.v1";
+
+function readLaunchProgress(): LaunchProgress | null {
+  try {
+    const raw = window.sessionStorage.getItem(LAUNCH_PROGRESS_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || typeof (parsed as LaunchProgress).fingerprint !== "string") return null;
+    return parsed as LaunchProgress;
+  } catch {
+    return null; // bozuk ilerleme: zincir sıfırdan kurulur
+  }
+}
+
+function saveLaunchProgress(progress: LaunchProgress): void {
+  try {
+    window.sessionStorage.setItem(LAUNCH_PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    /* özel mod/kota: resume best-effort, zincir sıfırdan da kurulabilir */
+  }
+}
+
+function clearLaunchProgress(): void {
+  try {
+    window.sessionStorage.removeItem(LAUNCH_PROGRESS_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** B2: isimsiz görev etiketlerinin çakışmasını önleyen 8 haneli djb2 özeti
+ *  (kriptografik iddiası yoktur; yalnız etiket ayrımı için). */
+function hashPrefix(text: string): string {
+  let hash = 5381;
+  for (let index = 0; index < text.length; index++) hash = (Math.imul(hash, 33) ^ text.charCodeAt(index)) >>> 0;
+  return hash.toString(16).padStart(8, "0");
+}
+
+/** B4: serbest metinden pozitif tam sayı çeker ("%90"→90, "3 tekrar"→3).
+ *  Eşik YALNIZCA yüzde olarak yorumlanır: "0.9" gibi ondalıklı girişte ilk rakam
+ *  grubu ("0") alınır — %0.9 karışıklığı yerine aralık dışı (0<v≤100) reddi üretilir;
+ *  backend'in D4 normalizasyonu ile aynı kural. */
+function parsePositive(raw: string | undefined, kind: "percent" | "count"): number | null {
+  const digits = (raw ?? "").match(/\d+/)?.[0];
+  if (!digits) return null;
+  const value = Number.parseInt(digits, 10);
+  if (!Number.isFinite(value)) return null;
+  if (kind === "percent") return value > 0 && value <= 100 ? value : null;
+  return value > 0 ? value : null;
+}
 
 export function TaskPipelinePage() {
   const { t } = useI18n();
   const navigate = useNavigate();
   const restored = useMemo(() => loadPipelineSnapshot(), []);
-  const [step, setStep] = useState<Step>(((restored?.step ?? "prompt") as Step));
+  // normalizeSnapshot adımı beyaz listeye indirger (B1) — Step'e daraltma güvenlidir.
+  const [step, setStep] = useState<Step>((restored?.step ?? "prompt") as Step);
   const [objective, setObjective] = useState(restored?.objective ?? "");
-  const [flow, setFlow] = useState<TaskFlow>(restored?.flow ?? { blocks: [], edges: [] });
+  // normalizeSnapshot akışı her zaman kimlikli ve blok-dizili döndürür (B1).
+  const [flow, setFlow] = useState<TaskFlow>(restored?.flow ?? emptyFlow());
   const [scopeQuestions, setScopeQuestions] = useState<readonly TaskQuestion[]>(restored?.scopeQuestions ?? []);
   const [benchmarkQuestions, setBenchmarkQuestions] = useState<readonly TaskQuestion[]>(restored?.benchmarkQuestions ?? []);
   const [generating, setGenerating] = useState(false);
   const [generationError, setGenerationError] = useState("");
-  const [approvedBenchmark, setApprovedBenchmark] = useState("");
   const [benchmarkContext, setBenchmarkContext] = useState(restored?.benchmarkContext ?? "");
   const [scopeContext, setScopeContext] = useState(restored?.scopeContext ?? "");
-  const [selectedFw, setSelectedFw] = useState(restored?.selectedFw ?? FRAMEWORKS_DATA[0]?.name ?? "");
+  // B1: normalize sonrası selectedFw boş kalabilir (bozuk kayıt) — || ile varsayılana iner.
+  const [selectedFw, setSelectedFw] = useState(restored?.selectedFw || FRAMEWORKS_DATA[0]?.name || "");
   const [clarification, setClarification] = useState<string[][]>(restored?.clarification ?? []);
   const [benchmark, setBenchmark] = useState<string[][]>(restored?.benchmark ?? []);
   const [scopeInstruction, setScopeInstruction] = useState(restored?.scopeInstruction ?? "");
   const [benchmarkInstruction, setBenchmarkInstruction] = useState(restored?.benchmarkInstruction ?? "");
   const [demoLoaded, setDemoLoaded] = useState(restored?.demoLoaded ?? false);
-  const [runNames, setRunNames] = useState<string[]>(() => FRAMEWORKS_DATA.map(({ name }) => name));
+  // Hangi demo varyantının yüklendiği: yalnız düğme etiketi/devre dışı bırakma için
+  // (anlık görüntüye yazılmaz; sayfa yenilendiğinde varsayılan "basic" zararsızdır).
+  const [demoVariant, setDemoVariant] = useState<"basic" | "advanced">("basic");
+  // B2: framework seçimi kalıcıdır; eski kayıtta alan yoksa tüm liste seçili gelir.
+  const [runNames, setRunNames] = useState<string[]>(() => restored?.runNames ?? FRAMEWORKS_DATA.map(({ name }) => name));
   const [builtInNotice, setBuiltInNotice] = useState(restored?.builtInNotice ?? false);
   const [launching, setLaunching] = useState(false);
   const [launchStage, setLaunchStage] = useState("");
   const [launchError, setLaunchError] = useState("");
-  const [notice, setNotice] = useState("");
+  // B2: bu taslağın geçmiş girdisi kimliği — pushHistory aynı kimliği günceller.
+  const [historyId, setHistoryId] = useState<string | undefined>(restored?.historyId);
+  // Anketin aktif sorusu: normalizeSnapshot indeksleri zaten 0-tabanlı tam sayıya indirger.
+  const [scopeQuestionIndex, setScopeQuestionIndex] = useState(restored?.scopeQuestionIndex ?? 0);
+  const [benchmarkQuestionIndex, setBenchmarkQuestionIndex] = useState(restored?.benchmarkQuestionIndex ?? 0);
+
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [codeModalOpen, setCodeModalOpen] = useState(false);
+  // Arenayı başlatan düğme satırı: anketin son sorusundan tıklanınca ilerleme buraya kaydırılır.
+  const launchRowRef = useRef<HTMLDivElement | null>(null);
+  // Sorular üretildikten sonra görev-metni kartı gizlenir; "Görevi Netleştir" ekranı devralır.
+  // Kullanıcı metni güncellemek isterse başlıktaki düzenle düğmesi kartı geri açar.
+  const [promptEditorOpen, setPromptEditorOpen] = useState(false);
+
+  // B3/B5: mountedRef — unmount sonrası setState/navigate çağrılarını korur.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  // B5: başlatma zincirinde bulunulan aşama; catch'teki "aşama: mesaj" öneki bunu kullanır.
+  const stageRef = useRef("");
+  // B2: son push'ta kullanılan geçmiş hedefi — id varsa id, yoksa (eski kayıt) etiket.
+  // Tamamlanma silmesi BU ref'i kullanır; tamamlama anında historyLabel()'ı yeniden
+  // hesaplamak (demo yükleme/metin düzenleme yolu) böylece kapanır.
+  const historyLabelRef = useRef<string>(
+    restored ? restored.historyId ?? (restored.objective.trim().replace(/\s+/g, " ") || "İsimsiz görev") : "",
+  );
 
   // ---- Dayanıklılık: sayfa yenilense, sekme kapansa, tarayıcı kapanansa bile kaldığın yerden devam ----
+  // completedRef: görev başarıyla başlatıldığında true olur; artık eski taslak
+  // diske geri yazılmaz (250 ms'lik gecikmiş zamanlayıcı eski adımı geri getirmesin).
+  const completedRef = useRef(false);
   useEffect(() => {
+    if (completedRef.current) return;
     const timer = window.setTimeout(() => {
+      // B3: zamanlayıcı ilk satırda tamamlanma bayrağını yeniden kontrol eder —
+      // 250 ms penceresinde başlatma tamamlandıysa eski adım diske geri yazılmaz.
+      if (completedRef.current) return;
       savePipelineSnapshot({
         step, objective, flow,
         scopeQuestions: [...scopeQuestions], clarification,
         benchmarkQuestions: [...benchmarkQuestions], benchmark,
         scopeInstruction, benchmarkInstruction, selectedFw, demoLoaded,
         scopeContext, benchmarkContext, builtInNotice,
+        scopeQuestionIndex, benchmarkQuestionIndex,
+        historyId, runNames,
       });
     }, 250);
     return () => window.clearTimeout(timer);
   }, [step, objective, flow, scopeQuestions, clarification, benchmarkQuestions, benchmark,
-      scopeInstruction, benchmarkInstruction, selectedFw, demoLoaded, scopeContext, benchmarkContext, builtInNotice]);
+      scopeInstruction, benchmarkInstruction, selectedFw, demoLoaded, scopeContext, benchmarkContext, builtInNotice,
+      scopeQuestionIndex, benchmarkQuestionIndex, historyId, runNames]);
 
-  // Yeni bir soru seti üretildiğinde / demo yüklendiğinde geçmişe anlık görüntü kaydet
-  const historyKey = useRef("");
+  // Yeni bir soru seti üretildiğinde / demo yüklendiğinde geçmişe anlık görüntü kaydet.
+  // B2: ref başlangıçta restored sorulardan doldurulur — mount'ta yeniden push olmaz.
+  const historyKey = useRef(restored?.scopeQuestions.length ? JSON.stringify(restored.scopeQuestions) : "");
+  // Geçmiş girdisinin etiketi: push ve canlı-taslak karşılaştırması aynı etiketi kullanır.
+  // Bilinçli olarak KISALTILMAZ — 90 karakterde ortadan kesme "yarım kalmış" görüntüsü veriyordu;
+  // uzun metin listede CSS ile iki satıra kırpılarak "…" ile gösterilir.
+  // B2: etiket boşsa çakışmayı önlemek için soru-seti özetinin ilk 8 karakteri etikete
+  // eklenir — iki isimsiz taslak birbirinin kaydını ezmesin.
+  const historyLabel = (questions: readonly TaskQuestion[]) => {
+    const base = objective.trim().replace(/\s+/g, " ");
+    return base || `İsimsiz görev · ${hashPrefix(JSON.stringify(questions))}`;
+  };
   useEffect(() => {
     if (!scopeQuestions.length) return;
     const key = JSON.stringify(scopeQuestions);
     if (historyKey.current === key) return;
     historyKey.current = key;
-    pushHistory(
+    // B2: aynı görev üzerinde yenilenen soru setleri MEVCUT girdiyi günceller (aynı kimlik);
+    // görev metni değiştiyse yeni yolculuktur → yeni kimlik (eski taslak korunur).
+    const label = historyLabel(scopeQuestions);
+    const previousObjective = historyId
+      ? loadHistory().find((entry) => entry.id === historyId)?.snapshot.objective
+      : undefined;
+    const sameJourney = previousObjective !== undefined
+      && previousObjective.trim().replace(/\s+/g, " ") === objective.trim().replace(/\s+/g, " ");
+    const usedId = pushHistory(
       {
         step, objective, flow,
         scopeQuestions: [...scopeQuestions], clarification,
         benchmarkQuestions: [...benchmarkQuestions], benchmark,
         scopeInstruction, benchmarkInstruction, selectedFw, demoLoaded,
         scopeContext, benchmarkContext, builtInNotice,
+        scopeQuestionIndex, benchmarkQuestionIndex,
+        historyId: sameJourney ? historyId : undefined, runNames,
       },
-      objective.trim().slice(0, 90) || "İsimsiz görev",
+      label,
     );
+    historyLabelRef.current = usedId;
+    setHistoryId(usedId);
     setHistory(loadHistory());
     // eslint-disable-next-line react-hooks/exhaustive-deps -- snapshot yalnızca yeni soru setinde alınır
   }, [scopeQuestions]);
 
+  // Yeni soru seti üretilince (ya da yüklenen taslakla gelince) giriş kartı yeniden gizlenir.
+  useEffect(() => {
+    setPromptEditorOpen(false);
+  }, [scopeQuestions]);
+
   function restoreSnapshot(entry: HistoryEntry) {
-    const s = entry.snapshot;
-    // Eski sürümle kaydedilmiş/eksik alanlı taslaklar sayfayı çökertmesin: hepsi varsayılanla normalize edilir.
-    const stepKeys = TASK_STEPS.map(({ key }) => key);
-    setStep(stepKeys.includes(s.step as Step) ? (s.step as Step) : "prompt");
-    setObjective(s.objective ?? "");
-    setFlow(Array.isArray(s.flow?.blocks) ? s.flow : { blocks: [], edges: [] });
-    const sq = Array.isArray(s.scopeQuestions) ? s.scopeQuestions : [];
-    setScopeQuestions(sq);
-    setClarification(Array.isArray(s.clarification) ? s.clarification : []);
-    setBenchmarkQuestions(Array.isArray(s.benchmarkQuestions) ? s.benchmarkQuestions : []);
-    setBenchmark(Array.isArray(s.benchmark) ? s.benchmark : []);
-    setScopeInstruction(s.scopeInstruction ?? "");
-    setBenchmarkInstruction(s.benchmarkInstruction ?? "");
-    setSelectedFw(s.selectedFw ?? FRAMEWORKS_DATA[0]?.name ?? "");
-    setDemoLoaded(Boolean(s.demoLoaded));
-    setScopeContext(s.scopeContext ?? "");
-    setBenchmarkContext(s.benchmarkContext ?? "");
-    setBuiltInNotice(Boolean(s.builtInNotice));
+    // B1: restore da normalizeSnapshot'tan geçer — bozuk taslak sayfayı çökertmez.
+    const s = normalizeSnapshot(entry.snapshot);
+    if (!s) {
+      showNotice(t("Taslak yüklenemedi — kayıt bozuk."));
+      return;
+    }
+    // step beyaz listededir (normalize garantisi) — Step daraltması güvenlidir.
+    setStep(s.step as Step);
+    setObjective(s.objective);
+    setFlow(s.flow);
+    setScopeQuestions(s.scopeQuestions);
+    setClarification(s.clarification);
+    setBenchmarkQuestions(s.benchmarkQuestions);
+    setBenchmark(s.benchmark);
+    setScopeInstruction(s.scopeInstruction);
+    setBenchmarkInstruction(s.benchmarkInstruction);
+    setSelectedFw(s.selectedFw || FRAMEWORKS_DATA[0]?.name || "");
+    setDemoLoaded(s.demoLoaded);
+    setScopeContext(s.scopeContext);
+    setBenchmarkContext(s.benchmarkContext);
+    setBuiltInNotice(s.builtInNotice);
+    setScopeQuestionIndex(s.scopeQuestionIndex);
+    setBenchmarkQuestionIndex(s.benchmarkQuestionIndex);
+    setRunNames(s.runNames ?? runNames); // eski kayıtta runNames yok: mevcut seçim korunur
+    setHistoryId(s.historyId ?? entry.id);
     // Aynı taslağın restore sonrası yeniden geçmişe eklenmesini engelle
-    historyKey.current = sq.length ? JSON.stringify(sq) : "";
-    setNotice(t("Taslak yüklendi — kaldığın yerden devam edebilirsin."));
+    historyKey.current = s.scopeQuestions.length ? JSON.stringify(s.scopeQuestions) : "";
+    // B2: ref'ler tazelenir — yeniden push olmasa bile tamamlanma silmesi doğru kaydı bulur.
+    historyLabelRef.current = s.historyId ?? entry.id ?? historyLabel(s.scopeQuestions);
+    showNotice(t("Taslak yüklendi — kaldığın yerden devam edebilirsin."));
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function resetTask() {
+    // [7-01] launch-progress self-heal: yarı kalmış resume ilerlemesi de temizlenir;
+    // aksi halde sunucu state'i boşaldığında sticky hata dönüşü kaçınılmazdı.
+    clearLaunchProgress();
     clearPipelineSnapshot();
     historyKey.current = "";
+    // B2: yeni görev yeni yolculuktur — eski geçmiş hedefi ve kimliği düşülür.
+    historyLabelRef.current = "";
+    setHistoryId(undefined);
     setStep("prompt");
     setObjective("");
-    setFlow({ blocks: [], edges: [] });
+    setFlow(emptyFlow());
     setScopeQuestions([]);
     setClarification([]);
     setBenchmarkQuestions([]);
@@ -137,10 +320,12 @@ export function TaskPipelinePage() {
     setScopeInstruction("");
     setBenchmarkInstruction("");
     setDemoLoaded(false);
+    setDemoVariant("basic");
     setScopeContext("");
     setBenchmarkContext("");
     setBuiltInNotice(false);
-    setApprovedBenchmark("");
+    setScopeQuestionIndex(0);
+    setBenchmarkQuestionIndex(0);
     setGenerationError("");
   }
 
@@ -151,10 +336,15 @@ export function TaskPipelinePage() {
   const clarified = scopeQuestions.length === 10 && scopeQuestions.every((_, index) => (clarification[index]?.length ?? 0) > 0);
   const scopeNeedsRefresh = !demoLoaded && scopeQuestions.length > 0
     && scopeContext !== JSON.stringify([objective.trim(), taskFlow]);
-  const benchmarkReady = benchmarkQuestions.length === 10 && benchmarkQuestions.every((_, index) => (benchmark[index]?.length ?? 0) > 0);
+  // B4: satır doluluğu ile sayısal çözümleme AYRI tutulur — hepsi yanıtlanmış ama
+  // eşiği çözümlenemeyen taslak "hazır" sayılmaz ve amber gerekçe gösterilir.
+  const benchmarkAnswered = benchmarkQuestions.length === 10 && benchmarkQuestions.every((_, index) => (benchmark[index]?.length ?? 0) > 0);
   const framework = FRAMEWORKS_DATA.find(({ name }) => name === selectedFw);
   const pipeline = FRAMEWORK_PIPELINES[selectedFw];
-  const scope = scopeQuestions.map(([question], index) => ({ question, answer: (clarification[index] ?? []).join(", ") }));
+  // B4/B6: çoklu slotlarda TÜM seçimler korunur; "Diğer açık ama boş" sentinel'i
+  // gösterime ve backend'e sızmaz (TaskQuestionnaire'ın OTHER_SENTINEL sözleşmesi).
+  const multiSlot = (row: readonly string[] | undefined) => (row ?? []).filter((value) => value !== OTHER_SENTINEL).join(", ");
+  const scope = scopeQuestions.map(([question], index) => ({ question, answer: multiSlot(clarification[index]) }));
   // Seçili framework'lerin backend kimlikleri: bilinmeyen ad elenir; boşsa start API'si 400 döndürür.
   const runIds = runNames.map((name) => FRAMEWORK_IDS[name]).filter(Boolean);
   const runConfig = {
@@ -166,33 +356,49 @@ export function TaskPipelinePage() {
     scopeInstruction,
   };
   const currentBenchmarkContext = JSON.stringify(runConfig);
+  // B4: sayısal alanlar TEK normalize yolundan geçer — gösterim (kabul kuralı satırı ve
+  // SuccessTestFlow) ile backend'e gönderilen taskData AYNI değerleri kullanır.
+  const parsedThreshold = parsePositive(benchmark[5]?.[0], "percent");
+  const parsedTestCount = parsePositive(benchmark[2]?.[0], "count");
+  const parsedRepetitions = parsePositive(benchmark[7]?.[0], "count");
   const benchmarkPlan = {
-    source: benchmark[0]?.[0] ?? "",
-    scenarios: benchmark[1]?.[0] ?? "",
-    testCount: benchmark[2]?.[0] ?? "",
-    reference: benchmark[3]?.[0] ?? "",
-    hardGate: benchmark[6]?.[0] ?? "",
-    repetitions: benchmark[7]?.[0] ?? "",
-    measurements: benchmark[8]?.[0] ?? "",
-    reporting: benchmark[9]?.[0] ?? "",
+    source: multiSlot(benchmark[0]),
+    scenarios: multiSlot(benchmark[1]),
+    testCount: parsedTestCount !== null ? String(parsedTestCount) : "",
+    reference: multiSlot(benchmark[3]),
+    hardGate: multiSlot(benchmark[6]),
+    repetitions: parsedRepetitions !== null ? String(parsedRepetitions) : "",
+    measurements: multiSlot(benchmark[8]),
+    reporting: multiSlot(benchmark[9]),
     instruction: benchmarkInstruction,
   };
   const successCriteria = {
     metric: benchmark[4]?.[0] ?? "",
-    threshold: benchmark[5]?.[0] ?? "",
-    verification: benchmark[3]?.[0] ?? "",
+    // B4: gösterim normalize değerden gelir ("%90" → 90 → yeniden "%90" olarak basılır).
+    threshold: parsedThreshold !== null ? `%${parsedThreshold}` : "",
+    verification: multiSlot(benchmark[3]),
   };
+  // B4: çözümlenemeyen/aralık dışı sayısal alan başlatmayı kilitler ve buton yanında
+  // amber gerekçe üretir (yalnız satır doluyken denetlenir; boş satır zaten "yanıtla" uyarısı verir).
+  const numericReasons: string[] = [];
+  if (benchmarkAnswered) {
+    if (parsedThreshold === null) numericReasons.push(t("Kabul eşiği yüzde olmalı: 0'dan büyük, 100'den küçük eşit bir sayı yazın (örn. %90)."));
+    if (parsedTestCount === null) numericReasons.push(t("Test örneği sayısı 0'dan büyük bir tam sayı olmalı."));
+    if (parsedRepetitions === null) numericReasons.push(t("Tekrar sayısı 0'dan büyük bir tam sayı olmalı."));
+  }
+  const benchmarkReady = benchmarkAnswered && numericReasons.length === 0;
   const acceptanceRule = {
     metric: successCriteria.metric,
     calculation: METRIC_DEFINITIONS[successCriteria.metric],
     zeroDenominator: "fail",
     operator: ">=",
-    minimumPercent: Number(successCriteria.threshold.replace("%", "")),
+    // B4: normalize edilmiş yüzde (0<v≤100); backend D4 doğrulaması aynı kuralı uygular.
+    // ?? 0 yalnız TS null-tipi içindir — benchmarkReady false iken başlatma zaten engellenir.
+    minimumPercent: parsedThreshold ?? 0,
     mandatoryFailure: benchmarkPlan.hardGate,
-    sampleCount: Number(benchmarkPlan.testCount),
-    repetitions: Number(benchmarkPlan.repetitions),
+    sampleCount: parsedTestCount ?? 0,
+    repetitions: parsedRepetitions ?? 0,
   };
-  const benchmarkVersion = JSON.stringify({ runConfig, benchmark, benchmarkInstruction });
 
   async function generateDesign(mode: "scope" | "benchmark", instruction = "", preserveNodes = false) {
     if (generating) return;
@@ -203,7 +409,7 @@ export function TaskPipelinePage() {
       const response = await fetch("/v1/task-design", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        signal: AbortSignal.timeout(150_000), // LLM askıda kalırsa UI'yı sonsuza kadar kilitleme
+        signal: AbortSignal.timeout(300_000), // K1: sunucu genel bütçesi 280 sn — istemci daha uzun bekleyip sunucunun kendi 502'sini görebilsin
         body: JSON.stringify({
           mode,
           objective: submittedObjective,
@@ -213,7 +419,8 @@ export function TaskPipelinePage() {
           context: [
             ...scope.filter(({ answer }) => answer).map(({ question, answer }) => `${question} ${answer}`),
             ...(mode === "benchmark"
-              ? [scopeInstruction, `${selectedFw}: ${pipeline?.nodes.join(" → ") ?? ""}`, ...benchmarkQuestions.flatMap(([question], index) => (benchmark[index]?.length ?? 0) > 0 ? [`${question} ${(benchmark[index] ?? []).join(", ")}`] : [])].filter(Boolean)
+              // B6: bağlam metinleri sentinel'siz kurulur — "Diğer açık ama boş" model bağlamına sızmaz.
+              ? [scopeInstruction, `${selectedFw}: ${pipeline?.nodes.join(" → ") ?? ""}`, ...benchmarkQuestions.flatMap(([question], index) => (benchmark[index]?.length ?? 0) > 0 ? [`${question} ${multiSlot(benchmark[index])}`] : [])].filter(Boolean)
               : []),
           ],
         }),
@@ -234,6 +441,10 @@ export function TaskPipelinePage() {
       } else {
         setBuiltInNotice(false);
       }
+      // B6: yanıt doğrulaması — soru listesi yoksa ilerletme; TypeError yerine anlaşılır hata.
+      if (!Array.isArray(draft?.questions)) {
+        throw new Error(t("Model yanıtı soru listesi içermedi."));
+      }
       if (mode === "scope") {
         const questions: TaskQuestion[] = draft.questions.map(({ question, options }: { question: string; options: string[] }) => [question, ...options]);
         const nextFlow = preserveNodes ? flow : makeTaskFlow(draft.nodes);
@@ -246,6 +457,7 @@ export function TaskPipelinePage() {
         setBenchmarkQuestions([]);
         setBenchmark([]);
         setDemoLoaded(false);
+        setScopeQuestionIndex(0);
       } else {
         const exactSlots = [2, 4, 5, 6, 7];
         const questions: TaskQuestion[] = draft.questions.map(
@@ -257,33 +469,64 @@ export function TaskPipelinePage() {
         setBenchmarkInstruction(instruction);
         setBenchmarkContext(currentBenchmarkContext);
         setStep("criteria");
+        setBenchmarkQuestionIndex(0);
       }
-      setApprovedBenchmark("");
     } catch (error) {
-      setGenerationError(error instanceof SyntaxError || error instanceof TypeError
-        ? t("Görev tasarımı API’sine bağlanılamadı.")
-        : error instanceof Error ? error.message : t("Tasarım oluşturulamadı."));
+      // B6: AbortSignal.timeout DOMException(name="TimeoutError") fırlatır — kullanıcıya
+      // tarayıcının İngilizce mesajı yerine anlaşılır Türkçe zaman aşımı bildirimi.
+      if (error instanceof DOMException && error.name === "TimeoutError") {
+        setGenerationError(t("Tasarım isteği zaman aşımına uğradı."));
+      } else {
+        setGenerationError(error instanceof SyntaxError || error instanceof TypeError
+          ? t("Görev tasarımı API’sine bağlanılamadı.")
+          : error instanceof Error ? error.message : t("Tasarım oluşturulamadı."));
+      }
     } finally {
       setGenerating(false);
     }
   }
 
   async function launchArena() {
-    if (launching || !runIds.length) return;
     // Buton her zaman tıklanabilir: eksik koşul varsa sessizce kilitlenmek yerine bildirim ver.
+    if (launching) return;
     if (!benchmarkReady) {
-      setNotice(t("Arenayı başlatmak için önce 10 kriter sorusunun tamamını yanıtla."));
+      // B4: sayısal alan çözümlenemediyse gerekçe öncelikli bildirilir.
+      showNotice(numericReasons.length ? numericReasons.join(" ") : t("Arenayı başlatmak için önce 10 kriter sorusunun tamamını yanıtla."));
       return;
     }
-    if (approvedBenchmark !== benchmarkVersion) {
-      setNotice(t("Arenayı başlatmak için önce 'Kriterleri Onayla' düğmesine bas."));
+    if (!runIds.length) {
+      showNotice(t("Başlatmak için en az bir framework seçin."));
       return;
     }
+    // Onay artık ayrı bir adım değil: bu tıklama kriterleri onaylar VE arenayı başlatır.
     setLaunching(true);
     setLaunchError("");
+    // Kullanıcı anketin son sorusunda tıkladıysa ilerleme satırlarını görünür yap.
+    launchRowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    // B5: aşama etiketi ref'te tutulur; catch mesajı "aşama: mesaj" biçiminde önekle gelir.
+    stageRef.current = "";
+    // Aşamayı hem UI'ya hem ref'e yazar; unmount sonrası setState yapmaz.
+    const advanceStage = (message: string) => {
+      stageRef.current = message;
+      if (mountedRef.current) setLaunchStage(message);
+    };
+    // Başlatma tamamlandı: depolama temizliği React yaşam döngüsünden bağımsız yapılır
+    // (unmount olmuş olsa bile bayat taslak kalmasın); navigate ve setState mountedRef ile korunur.
+    function finishLaunch(id: string) {
+      rememberExperiment(id); // resume yolunda da garanti — localStorage yazımı idempotenttir
+      clearLaunchProgress();
+      completedRef.current = true;
+      clearPipelineSnapshot();
+      // B2: silme, tamamlama anında yeniden hesaplanan etikete değil push'ta kullanılan
+      // kimliğe/etikete (ref) dayanır — demo yükleme/metin düzenleme yolu yanlış kayıt silemez.
+      removeHistoryEntry(historyLabelRef.current);
+      if (mountedRef.current) {
+        setHistory(loadHistory());
+        // Çalıştırma arka planda sürer: hemen arenaya geç, ilerlemeyi orada canlı izle.
+        navigate("/execution-arena", { state: { experimentId: id } });
+      }
+    }
     try {
-      const repetitions = Number.parseInt(String(benchmarkPlan.repetitions ?? ""), 10);
-      const threshold = acceptanceRule.minimumPercent / 100;
       const taskData = {
         objective,
         frameworks: runIds,
@@ -293,35 +536,119 @@ export function TaskPipelinePage() {
         benchmarkPlan,
         successCriteria,
         acceptanceRule,
-        repetitions: Number.isFinite(repetitions) && repetitions > 0 ? repetitions : 1,
-        threshold: Number.isFinite(threshold) && threshold > 0 ? threshold : 0.9,
+        // B4: gönderim, gösterimin kullandığı AYNI normalize değerden beslenir.
+        // Yedek değerler yalnız TS null-tipi içindir (benchmarkReady false iken zaten engelli).
+        repetitions: parsedRepetitions ?? 1,
+        threshold: parsedThreshold !== null ? parsedThreshold / 100 : 0.9,
       };
-      setLaunchStage(t("Proje ve görev şartnamesi oluşturuluyor…"));
-      const project = await post<{ id: string }>("/v1/projects", { name: objective.trim().slice(0, 80) || t("Görev") });
-      const spec = await post<{ id: string; spec_hash: string }>(`/v1/projects/${project.id}/specs`, { task_data: taskData });
-      setLaunchStage(t("Şartname onaylanıyor…"));
-      await post(`/v1/specs/${spec.id}/approve?expected_hash=${encodeURIComponent(spec.spec_hash)}`);
-      setLaunchStage(t("Deney kaydı açılıyor…"));
-      const experiment = await post<{ id: string }>("/v1/experiments", { spec_id: spec.id });
-      setLaunchStage(t("Framework işçileri hazırlanıyor…"));
-      await post(`/v1/experiments/${experiment.id}/build`);
-      setLaunchStage(t("Çalıştırma başlatılıyor…"));
-      await post(`/v1/experiments/${experiment.id}/run`);
-      rememberExperiment(experiment.id);
-      // Çalıştırma arka planda sürer: hemen arenaya geç, ilerlemeyi orada canlı izle.
-      navigate("/execution-arena", { state: { experimentId: experiment.id } });
+      // Resume ilerlemesi yalnız AYNI görev için geçerlidir: taskData değiştiyse bayat ilerleme atılır.
+      const fingerprint = hashPrefix(JSON.stringify(taskData));
+      const progress = readLaunchProgress();
+      const usable = progress?.fingerprint === fingerprint ? progress : null;
+      if (progress && !usable) clearLaunchProgress();
+
+      let projectId = usable?.projectId;
+      let specId = usable?.specId;
+      let specHash = usable?.specHash;
+      let experimentId = usable?.experimentId;
+      // Bayat/kaybolmuş ilerlemeyi tamamen çöpe atar — zincir baştan kurulur.
+      const discardProgress = () => {
+        projectId = undefined;
+        specId = undefined;
+        specHash = undefined;
+        experimentId = undefined;
+        clearLaunchProgress();
+      };
+
+      if (experimentId) {
+        // Yeniden tıklama: deney kaydı varsa eksik adımlar tamamlanır; canlı deneyde
+        // zincir hiç çalıştırılmaz (çift koşu yolu kapalı).
+        advanceStage(t("Deney kaydı kontrol ediliyor…"));
+        try {
+          const existing = await api<{ status: ExperimentStatus }>(`/v1/experiments/${experimentId}`, { timeoutMs: RESUME_CHECK_TIMEOUT_MS });
+          if (isActive(existing.status)) {
+            finishLaunch(experimentId);
+            return;
+          }
+          if (existing.status === "created" || existing.status === "built") {
+            // Kayıt var: metadata/onay/kayıt adımları atlanır; build TEKRAR çağrılır —
+            // F-14 gereği aynı framework listesiyle build idempotenttir (adaylar korunur),
+            // liste değiştiyse adaylar yeniden kurulur (kullanıcının ara değişikliği uygulanır).
+            advanceStage(t("Framework işçileri hazırlanıyor…"));
+            await post(`/v1/experiments/${experimentId}/build`, undefined, { timeoutMs: BUILD_TIMEOUT_MS });
+            advanceStage(t("Çalıştırma başlatılıyor…"));
+            await post(`/v1/experiments/${experimentId}/run`, undefined, { timeoutMs: RUN_TIMEOUT_MS });
+            finishLaunch(experimentId);
+            return;
+          }
+          // Terminal durumdaki (tamamlanmış/iptal/başarısız) kayıt yeniden koşulmaz: taze zincir.
+          discardProgress();
+        } catch (error) {
+          // Kayıt sunucuda yoksa (restart vb.) ilerleme çöpe gider, zincir baştan kurulur.
+          // Spec kaydı da büyük olasılıkla silinmiştir — bayat specId ile approve 404'a düşmesin.
+          if (error instanceof ApiError && error.status === 404) {
+            discardProgress();
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      if (specId && !specHash) {
+        // Tutarlılık: hash'siz şartname ilerlemesi onaylanamaz — taze zincir kurulur.
+        discardProgress();
+      }
+
+      if (!specId) {
+        advanceStage(t("Proje ve görev şartnamesi oluşturuluyor…"));
+        if (!projectId) {
+          const project = await post<{ id: string }>("/v1/projects", { name: objective.trim().slice(0, 80) || t("Görev") }, { timeoutMs: METADATA_TIMEOUT_MS });
+          projectId = project.id;
+          saveLaunchProgress({ fingerprint, projectId });
+        }
+        const spec = await post<{ id: string; spec_hash: string }>(`/v1/projects/${projectId}/specs`, { task_data: taskData }, { timeoutMs: METADATA_TIMEOUT_MS });
+        specId = spec.id;
+        specHash = spec.spec_hash;
+        saveLaunchProgress({ fingerprint, projectId, specId, specHash });
+      }
+
+      // Onay idempotenttir: resume'da yeniden onaylamak zararsızdır (onaylanmış şartname onaylanmış kalır).
+      advanceStage(t("Şartname onaylanıyor…"));
+      await post(`/v1/specs/${specId}/approve?expected_hash=${encodeURIComponent(specHash!)}`, undefined, { timeoutMs: METADATA_TIMEOUT_MS });
+      saveLaunchProgress({ fingerprint, projectId, specId, specHash });
+
+      advanceStage(t("Deney kaydı açılıyor…"));
+      const experiment = await post<{ id: string }>("/v1/experiments", { spec_id: specId }, { timeoutMs: METADATA_TIMEOUT_MS });
+      experimentId = experiment.id;
+      // B5: deney OLUŞTURULDUĞU anda hatırlanır — run başarısız olsa bile deney arenada görünür.
+      rememberExperiment(experimentId);
+      saveLaunchProgress({ fingerprint, projectId, specId, specHash, experimentId });
+
+      advanceStage(t("Framework işçileri hazırlanıyor…"));
+      await post(`/v1/experiments/${experimentId}/build`, undefined, { timeoutMs: BUILD_TIMEOUT_MS });
+
+      advanceStage(t("Çalıştırma başlatılıyor…"));
+      await post(`/v1/experiments/${experimentId}/run`, undefined, { timeoutMs: RUN_TIMEOUT_MS });
+
+      finishLaunch(experimentId);
     } catch (error) {
-      setLaunchError(error instanceof ApiError ? error.message : t("Deney başlatılamadı."));
+      if (mountedRef.current) {
+        const message = error instanceof ApiError ? error.message : t("Deney başlatılamadı.");
+        // B5: "aşama: mesaj" — hangi adımın takıldığı mesajın başında görünür (sondaki "…" kırpılır).
+        const stage = stageRef.current.replace(/…\s*$/, "");
+        setLaunchError(stage ? `${stage}: ${message}` : message);
+      }
     } finally {
-      setLaunching(false);
-      setLaunchStage("");
+      if (mountedRef.current) {
+        setLaunching(false);
+        setLaunchStage("");
+      }
     }
   }
 
   function loadDemoTask() {
     setBuiltInNotice(false);
-    setObjective(SAMPLE_OBJECTIVES[0]!);
-    const demoFlow = makeTaskFlow(["input:Sözleşmeleri al", "llm:Tarih ve bütçe bilgilerini çıkar", "validate:Çelişkileri doğrula", "output:Kanıtlı rapor oluştur"]);
+    setObjective(SAMPLE_OBJECTIVES[0]!);    const demoFlow = makeTaskFlow(["input:Sözleşmeleri al", "llm:Tarih ve bütçe bilgilerini çıkar", "validate:Çelişkileri doğrula", "output:Kanıtlı rapor oluştur"]);
     demoFlow.edges.push({ from: demoFlow.blocks[2]!.id, to: demoFlow.blocks[1]!.id, kind: "feedback" });
     setFlow(demoFlow);
     setSelectedFw("LangGraph");
@@ -335,21 +662,70 @@ export function TaskPipelinePage() {
     setScopeInstruction("");
     setBenchmarkInstruction("");
     setDemoLoaded(true);
+    setDemoVariant("basic");
+    setScopeQuestionIndex(0);
+    setBenchmarkQuestionIndex(0);
     setGenerationError("");
-    setApprovedBenchmark("");
+  }
+
+  /** "Kapsamlı Demo Görevi": tuzaklı 6 dokümanlık sözleşme denetimi. Düz demodan
+   *  farkı: 9 adımlı akış (çapraz doküman eşleştirme + tuzak filtresi + dedup
+   *  + kanıtlı rapor) ve çok kısıtlı görev tanımı — tüm metriklerde ayrıştırır. */
+  function loadAdvancedDemoTask() {
+    setBuiltInNotice(false);
+    setObjective(ADVANCED_DEMO_OBJECTIVE);
+    const advancedFlow = makeTaskFlow([
+      "input:6 sözleşme dokümanını al",
+      "retrieve:Dokümanları bölüm/paragraf düzeyinde ayrıştır",
+      "llm:Dokümanlar arası beyan tablosu çıkar (konu → değer → kaynak)",
+      "llm:Aynı konuda farklı beyanları çelişki adayı olarak eşleştir",
+      "condition:Tuzak filtresi: farklı konu / para birimi / tutarlı aritmetik / belge meta verisi",
+      "merge:Çelişki adaylarını birleştir ve tekrarları ayıkla (deduplikasyon)",
+      "validate:JSON şemasını ve toplam çelişki sayacını doğrula",
+      "llm:Her çelişkiye kanıt cümlesi, risk derecesi ve çözüm önerisi ekle",
+      "output:Kanıtlı denetim raporunu oluştur",
+    ]);
+    // Tuzak filtresi "temiz" diye geri çevirdiği adaylar beyan tablosuna döner;
+    // şema/sayaç doğrulaması geçemezse eşleştirme adımı yeniden koşar.
+    advancedFlow.edges.push(
+      { from: advancedFlow.blocks[4]!.id, to: advancedFlow.blocks[2]!.id, kind: "no" },
+      { from: advancedFlow.blocks[6]!.id, to: advancedFlow.blocks[3]!.id, kind: "feedback" },
+    );
+    setFlow(advancedFlow);
+    setSelectedFw("LangGraph");
+    setClarification(CLARIFICATION_QUESTIONS.map(([, option]) => [option!]));
+    setScopeQuestions(CLARIFICATION_QUESTIONS);
+    setBenchmarkQuestions(BENCHMARK_QUESTIONS);
+    setBenchmark(BENCHMARK_QUESTIONS.map((_, index) => [[
+      "Etiketli örnekler", "Normal, sınır ve hata durumları", "30", "Referans cevap", "F1 skoru",
+      "%90", "Geçersiz çıktı biçimi", "3", "Süre ve token kullanımı", "Her iki şekilde",
+    ][index]!]));
+    setScopeInstruction("");
+    setBenchmarkInstruction("");
+    setDemoLoaded(true);
+    setDemoVariant("advanced");
+    setScopeQuestionIndex(0);
+    setBenchmarkQuestionIndex(0);
+    setGenerationError("");
   }
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
-      <PageHeader
-        eyebrow={t("AŞAMA 2 · GÖREV VE PİPELINE STÜDYOSU")}
-        title={t("Görev Tanımı ve Akış Tasarımı")}
-        description={t("Önce görevi belirtin. Ardından kapsamı netleştirin, framework akışını inceleyin ve görev benchmarkını tasarlayın.")}
-        right={<span style={{ display: "inline-flex", gap: 8 }}>
-          <button type="button" className="arena-btn" onClick={resetTask} disabled={generating}>{t("Yeni Görev")}</button>
-          <button type="button" className="arena-btn" onClick={loadDemoTask} disabled={demoLoaded || generating}>{demoLoaded ? t("Demo görev yüklendi") : t("Demo Görevi Yükle")}</button>
-        </span>}
-      />
+      {/* Sayfa başlığı kaldırıldı (kullanıcı tercihi); yalnız eylem düğmeleri sağ üstte kalır.
+          B3: başlatma sürerken yolculuk kimliğini değiştiren işlemler (sıfırlama/demo) kilitlenir. */}
+      <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="arena-btn" onClick={resetTask} disabled={generating || launching}>{t("Yeni Görev")}</button>
+        <button type="button" className="arena-btn" onClick={loadDemoTask} disabled={demoLoaded || generating || launching}>{demoLoaded ? t("Demo görev yüklendi") : t("Demo Görevi Yükle")}</button>
+        <button
+          type="button"
+          className={`arena-btn ${demoVariant === "advanced" ? "" : "arena-btn-primary"}`}
+          title={t("Tuzaklı, 6 dokümanlık sözleşme denetimi: framework'leri tüm metriklerde ayıran zor benchmark.")}
+          onClick={loadAdvancedDemoTask}
+          disabled={generating || launching || demoVariant === "advanced"}
+        >
+          {demoVariant === "advanced" ? t("Kapsamlı demo yüklendi") : t("Kapsamlı Demo Görevi")}
+        </button>
+      </div>
 
       <nav className="arena-grid-3" aria-label={t("Görev tasarımı adımları")}>
         {TASK_STEPS.map(({ key, label }, index) => {
@@ -360,17 +736,18 @@ export function TaskPipelinePage() {
               type="button"
               className={`arena-btn ${key === step ? "arena-btn-primary" : ""}`}
               aria-current={key === step ? "step" : undefined}
-              disabled={generating}
+              disabled={generating || launching}
               title={reachable ? undefined : t("Önce bu adımı tamamla; tamamlanmadan sonraki adım açılmaz.")}
               onClick={() => {
                 if (!reachable) {
-                  setNotice(t("Bu adım önceki adım tamamlanmadan açılmaz. Önce görevi tanımla ve netleştirme sorularını yanıtla."));
+                  showNotice(t("Bu adım önceki adım tamamlanmadan açılmaz. Önce görevi tanımla ve netleştirme sorularını yanıtla."));
                   return;
                 }
                 if (key === "criteria" && (!benchmarkQuestions.length || (!demoLoaded && benchmarkContext !== currentBenchmarkContext))) {
                   if (generating) return;
-                  setNotice(t("Kriter soruları hazırlanıyor — gerçek model çağrısı yapılıyor, tamamlanınca adım açılacak."));
-                  void generateDesign("benchmark");
+                  showNotice(t("Kriter soruları hazırlanıyor — gerçek model çağrısı yapılıyor, tamamlanınca adım açılacak."));
+                  // B6: yeniden üretim mevcut benchmark talimatını korur.
+                  void generateDesign("benchmark", benchmarkInstruction);
                 } else {
                   setStep(key);
                 }
@@ -382,9 +759,26 @@ export function TaskPipelinePage() {
         })}
       </nav>
 
+      {/* B7: builtInNotice artık görünür — AI sağlayıcısı yokken yerleşik akışın kullanıldığı
+          dürüstçe bildirilir; yalnız ilgili adımlarda (görev tanımı / kriterler) gösterilir. */}
+      {builtInNotice && (step === "prompt" || step === "criteria") && (
+        <p
+          role="status"
+          style={{
+            margin: 0,
+            padding: "10px 14px",
+            border: "1px solid var(--accent-amber)",
+            borderLeftWidth: 3,
+            borderRadius: 8,
+            backgroundColor: "var(--accent-amber-soft, rgba(249, 168, 37, 0.08))",
+            color: "var(--accent-amber-ink)",
+          }}
+        >
+          {t("AI sağlayıcısı yapılandırılmadığı için yerleşik akış ve soru şablonu kullanıldı. Akışı ve yanıtları düzenleyebilirsiniz.")}
+        </p>
+      )}
+
       {generationError && <p role="alert">{generationError}</p>}
-      {notice && !generationError && <p role="status" style={{ color: "var(--accent-amber-ink)" }}>{notice}</p>}
-      {builtInNotice && <p role="status" style={{ color: "var(--accent-amber-ink)" }}>{t("AI sağlayıcısı yapılandırılmadığı için yerleşik akış ve soru şablonu kullanıldı. Akışı ve yanıtları düzenleyebilirsiniz.")}</p>}
       <GenerationProgress visible={generating} note={t("Gerçek model çağrısı yapılıyor; büyük görevlerde 1-2 dakika sürebilir. Bu adım tamamlanmadan sonraki adım açılmaz — sayfayı kapatırsan bile kayıt tutulur.")} />
 
       {history.length > 0 && (
@@ -396,10 +790,28 @@ export function TaskPipelinePage() {
           <summary style={{ color: "var(--text-primary, #1f2328)", fontWeight: 600 }}>{t("Geçmiş taslaklar")} ({history.length}) — {t("kaldığın yerden devam et")}</summary>
           <ul style={{ display: "grid", gap: 8, margin: "12px 0 0", padding: 0, listStyle: "none" }}>
             {history.map((entry) => (
-              <li key={entry.ts} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "8px 10px", border: "1px solid var(--accent-cyan-line)", borderRadius: 8 }}>
-                <span style={{ flex: "1 1 240px", overflowWrap: "anywhere" }}>{entry.label}</span>
+              <li key={entry.id ?? entry.ts} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, padding: "8px 10px", border: "1px solid var(--accent-cyan-line)", borderRadius: 8 }}>
+                <span style={{ flex: "1 1 240px", overflowWrap: "anywhere", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2, overflow: "hidden" }}>{entry.label}</span>
                 <small style={{ color: THEME.cyan }}>{new Date(entry.ts).toLocaleString("tr-TR")}</small>
-                <button type="button" className="arena-btn" disabled={generating} onClick={() => restoreSnapshot(entry)}>{t("Yükle")}</button>
+                <button type="button" className="arena-btn" disabled={generating || launching} onClick={() => restoreSnapshot(entry)}>{t("Yükle")}</button>
+                <button
+                  type="button"
+                  className="arena-btn"
+                  disabled={generating || launching}
+                  title={t("Bu taslağı geçmişten sil (görev tamamlandıysa artık gerekmiyor).")}
+                  onClick={() => {
+                    // B2: yeni kayıtlarda kimlik, id'siz eski kayıtlarda etiketle silinir.
+                    removeHistoryEntry(entry.id ?? entry.label);
+                    // Silinen taslak o an düzenlenen görevin kendisiyse canlı taslağı da temizle.
+                    if ((entry.id && entry.id === historyId) || entry.label === historyLabel(entry.snapshot.scopeQuestions)) {
+                      clearPipelineSnapshot();
+                    }
+                    setHistory(loadHistory());
+                    showNotice(t("Taslak geçmişten silindi."));
+                  }}
+                >
+                  {t("Sil")}
+                </button>
               </li>
             ))}
           </ul>
@@ -408,7 +820,29 @@ export function TaskPipelinePage() {
 
       {step === "prompt" && (
         <>
+        {/* Her görev akışının kimliği vardır: burada görünür, taslaklarda/geçmişte korunur. */}
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <span style={{ fontSize: 11, fontWeight: 700, color: THEME.subtle, textTransform: "uppercase", letterSpacing: "0.07em" }}>{t("Akış ID")}</span>
+          <code className="arena-mono" style={{ fontSize: 11.5, color: THEME.text, backgroundColor: THEME.panelAlt, border: `1px solid ${THEME.line}`, borderRadius: 6, padding: "3px 8px" }}>{flow.id}</code>
+          <button
+            type="button"
+            className="arena-btn"
+            style={{ padding: "3px 10px", fontSize: 11 }}
+            title={t("Kopyala")}
+            onClick={() => {
+              try {
+                navigator.clipboard?.writeText(flow.id);
+              } catch {
+                /* pano erişilemezse yoksay */
+              }
+              showNotice(t("Akış ID kopyalandı."));
+            }}
+          >
+            {t("Kopyala")}
+          </button>
+        </div>
         <TaskFlowEditor flow={flow} onChange={setFlow} disabled={generating} />
+        {(!scopeQuestions.length || promptEditorOpen) && (
         <section className="arena-card arena-card-pad">
           <label htmlFor="task-objective">{t("Framework Arena'ya ne yaptırmak istiyorsunuz?")}</label>
           <textarea id="task-objective" className="arena-textarea" style={{ width: "100%", margin: "10px 0" }} rows={5} maxLength={8000} disabled={generating} value={objective} onChange={(event) => setObjective(stripBidi(event.target.value))} />
@@ -436,37 +870,79 @@ export function TaskPipelinePage() {
             <button type="button" className="arena-btn" disabled={generating || nodes.filter((node) => node.trim()).length < 2} onClick={() => void generateDesign("scope", scopeInstruction, true)}>
               {t("Akışa Göre Soruları Oluştur")}
             </button>
+            {scopeQuestions.length > 0 && (
+              <button type="button" className="arena-btn" disabled={generating} onClick={() => setPromptEditorOpen(false)}>
+                {t("Vazgeç")}
+              </button>
+            )}
           </div>
         </section>
+        )}
 
         {scopeQuestions.length > 0 && (
         <section className="arena-card arena-card-pad">
-          <h2 className="arena-card-title">{t("Görevi Netleştir")}</h2>
-          <p>{objective}</p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", justifyContent: "space-between" }}>
+            <h2 className="arena-card-title" style={{ margin: 0 }}>{t("Görevi Netleştir")}</h2>
+            {!promptEditorOpen && (
+              <button type="button" className="arena-btn" disabled={generating} onClick={() => setPromptEditorOpen(true)}>
+                {t("✎ Görev Metnini Düzenle")}
+              </button>
+            )}
+          </div>
+          {/* Görev metni: anket gövdesinden ayrık, küçük ve soluk bir "alıntı" kutusunda */}
+          <div
+            style={{
+              margin: "10px 0 0",
+              padding: "8px 12px",
+              backgroundColor: THEME.panelAlt,
+              border: `1px solid ${THEME.line}`,
+              borderLeft: `3px solid ${THEME.cyan}`,
+              borderRadius: 8,
+              fontSize: 12.5,
+              lineHeight: 1.5,
+              color: THEME.muted,
+              display: "-webkit-box",
+              WebkitBoxOrient: "vertical",
+              WebkitLineClamp: 4,
+              overflow: "hidden",
+              overflowWrap: "anywhere",
+            }}
+          >
+            {objective}
+          </div>
           <TaskQuestionnaire
             key={JSON.stringify(scopeQuestions)}
             questions={scopeQuestions}
             answers={clarification}
             multiple
+            initialIndex={scopeQuestionIndex}
+            onIndexChange={setScopeQuestionIndex}
             onAnswer={(index, selected) => setClarification((previous) => Object.assign([...previous], { [index]: [...selected] }))}
             instruction={scopeInstruction}
             onInstruction={(instruction) => void generateDesign("scope", instruction, true)}
-            disabled={generating}
+            disabled={generating || launching}
             onFinished={() => {
               if (!clarified) {
-                setNotice(t("Pipeline'a geçmek için 10 netleştirme sorusunun tamamına cevap ver (boş 'Diğer' de olur)."));
+                showNotice(t("Pipeline'a geçmek için 10 netleştirme sorusunun tamamına cevap ver (boş 'Diğer' de olur)."));
                 return;
               }
               if (scopeNeedsRefresh) {
-                setNotice(t("Görev veya akış değişti; önce 'Akışa Göre Soruları Oluştur' ile soruları güncelle."));
+                showNotice(t("Görev veya akış değişti; önce 'Akışa Göre Soruları Oluştur' ile soruları güncelle."));
                 return;
               }
-              setNotice("");
               setStep("pipeline");
             }}
             finishedLabel={t("Pipeline Oluşturmaya Geç →")}
           />
-          {scopeNeedsRefresh && <p role="status">{t("Görev veya akış değişti. Devam etmek için soruları güncelleyin.")}</p>}
+          {scopeNeedsRefresh && (
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <p role="status" style={{ margin: 0 }}>{t("Görev veya akış değişti. Devam etmek için soruları güncelleyin.")}</p>
+              {/* B6: uyarı bandı doğrudan ÇALIŞAN bir düğme taşır — akış korunur, yalnız sorular yenilenir. */}
+              <button type="button" className="arena-btn" disabled={generating || launching} onClick={() => void generateDesign("scope", scopeInstruction, true)}>
+                {t("Soruları Güncelle")}
+              </button>
+            </div>
+          )}
           <div style={{ display: "flex", gap: 8, marginTop: 16 }}>
             <button type="button" className="arena-btn arena-btn-primary" disabled={generating || !clarified || scopeNeedsRefresh || nodes.filter((node) => node.trim()).length < 2} onClick={() => setStep("pipeline")}>{t("Pipeline'ı Oluştur →")}</button>
           </div>
@@ -517,13 +993,13 @@ ${JSON.stringify(runConfig, null, 2).split("\n").slice(0, 14).map((line) => `   
               className="arena-btn arena-btn-primary"
               disabled={generating}
               onClick={() => {
-                if (generating) return;
+                if (generating || launching) return;
                 if (benchmarkQuestions.length && (demoLoaded || benchmarkContext === currentBenchmarkContext)) {
-                  setNotice("");
                   setStep("criteria");
                 } else {
-                  setNotice(t("Kriter soruları hazırlanıyor — gerçek model çağrısı yapılıyor, bu adım tamamlanınca açılacak."));
-                  void generateDesign("benchmark");
+                  showNotice(t("Kriter soruları hazırlanıyor — gerçek model çağrısı yapılıyor, bu adım tamamlanınca açılacak."));
+                  // B6: yeniden üretim mevcut benchmark talimatını korur.
+                  void generateDesign("benchmark", benchmarkInstruction);
                 }
               }}
             >{t("Başarı Kriteri Tasarımı →")}</button>
@@ -551,23 +1027,22 @@ ${JSON.stringify(runConfig, null, 2).split("\n").map((line) => `        ${JSON.s
             questions={benchmarkQuestions}
             answers={benchmark}
             multiple={(index) => ![2, 4, 5, 7].includes(index)}
+            initialIndex={benchmarkQuestionIndex}
+            onIndexChange={setBenchmarkQuestionIndex}
             onAnswer={(index, selected) => setBenchmark((previous) => Object.assign([...previous], { [index]: [...selected] }))}
             instruction={benchmarkInstruction}
             onInstruction={(instruction) => void generateDesign("benchmark", instruction)}
-            disabled={generating}
+            disabled={generating || launching}
             onFinished={() => {
               if (!benchmarkReady) {
-                setNotice(t("Önce 10 kriter sorusunun tamamını yanıtla (boş 'Diğer' de olur)."));
+                // B4: sayısal alan çözümlenemediyse gerekçe öncelikli bildirilir.
+                showNotice(numericReasons.length ? numericReasons.join(" ") : t("Önce 10 kriter sorusunun tamamını yanıtla (boş 'Diğer' de olur)."));
                 return;
               }
-              if (approvedBenchmark !== benchmarkVersion) {
-                setApprovedBenchmark(benchmarkVersion);
-                setNotice(t("Kriterler onaylandı — şimdi framework'leri seçip '▶ Arenayı Başlat'a basabilirsin."));
-                return;
-              }
-              setNotice(t("Kriterler hazır — '▶ Arenayı Başlat' ile çalıştırmayı başlat."));
+              // Onay ayrı bir düğme değil: bu tıklama kriterleri onaylar ve arenayı doğrudan başlatır.
+              void launchArena();
             }}
-            finishedLabel={t("Kriterleri Onayla →")}
+            finishedLabel={t("Onayla ve Arenayı Başlat →")}
           />
           <SuccessTestFlow criteria={successCriteria} benchmark={benchmarkPlan} />
           <fieldset style={{ border: "none", padding: 0, margin: "16px 0 0" }}>
@@ -597,24 +1072,31 @@ ${JSON.stringify(runConfig, null, 2).split("\n").map((line) => `        ${JSON.s
               <p>{t("Test planı")} {acceptanceRule.sampleCount} {t("örnek ve örnek başına")} {acceptanceRule.repetitions} {t("tekrar içerir.")}</p>
             </div>
           )}
-          <div style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap", alignItems: "center" }}>
+          <div ref={launchRowRef} style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap", alignItems: "center" }}>
             <button type="button" className="arena-btn" disabled={generating} onClick={() => setStep("pipeline")}>{t("← Akışa Dön")}</button>
-            <button type="button" className="arena-btn" disabled={generating || !benchmarkReady || approvedBenchmark === benchmarkVersion} onClick={() => setApprovedBenchmark(benchmarkVersion)}>
-              {approvedBenchmark === benchmarkVersion ? t("Kriterler Onaylandı") : t("Kriterleri Onayla")}
-            </button>
             <button
               type="button"
               className="arena-btn arena-btn-success"
-              disabled={generating || launching || !runIds.length}
-              title={!runIds.length ? t("Başlatmak için en az bir framework seçin.") : undefined}
+              disabled={generating || launching}
               onClick={() => void launchArena()}
             >
-              {launching ? t("Başlatılıyor…") : t("▶ Arenayı Başlat")}
+              {launching ? t("Başlatılıyor…") : t("Kriterleri Onayla ve Arenayı Başlat")}
             </button>
-            {!runIds.length && <span role="status" style={{ color: "var(--accent-amber-ink)" }}>{t("Başlatmak için en az bir framework seçin.")}</span>}
+            {!benchmarkAnswered && !launching && <span role="status" style={{ color: "var(--accent-amber-ink)" }}>{t("Önce 10 kriter sorusunun tamamını yanıtla (boş 'Diğer' de olur).")}</span>}
+            {/* B4: hepsi yanıtlanmış ama sayısal alan çözümlenememişse amber gerekçe buton yanında görünür. */}
+            {!launching && numericReasons.length > 0 && <span role="status" style={{ color: "var(--accent-amber-ink)" }}>{numericReasons.join(" ")}</span>}
+            {!runIds.length && !launching && <span role="status" style={{ color: "var(--accent-amber-ink)" }}>{t("Başlatmak için en az bir framework seçin.")}</span>}
             {launching && <span role="status" style={{ color: THEME.cyan }}>{launchStage || t("Deney hazırlanıyor…")}</span>}
           </div>
-          {launchError && <p role="alert" style={{ color: THEME.red }}>{launchError}</p>}
+          {launchError && (
+            <>
+              <p role="alert" style={{ color: THEME.red, margin: "0 0 4px" }}>{launchError}</p>
+              {/* B5: aşama önekli hatanın yardımcı metni — resume davranışını açıklar. */}
+              <p style={{ color: THEME.muted, margin: 0, fontSize: 12 }}>
+                {t("Hatanın başındaki aşama, başlatmanın hangi adımında takıldığını gösterir; yeniden denediğinizde tamamlanan adımlar tekrar istenmez.")}
+              </p>
+            </>
+          )}
         </section>
       )}
     </div>

@@ -1,18 +1,27 @@
 id: llama-agents
 upstream: https://github.com/run-llama/llama-agents
 runtime: python
-package: llama-agents
-release_version: "0.1.0"
+# [5-01] İsim göçü düzeltmesi: PyPI'daki "llama-agents" paketi 2024'te terk edilmiş
+# ölü bir mikro-servis orkestratörüdür (son sürüm 0.0.14, 0.1.0 HİÇ YOK); bugünkü
+# run-llama/llama-agents deposunun çekirdek paketi "llama-index-workflows"'tur
+# (llama_deploy "deprecated, use llama-agents" etiketli — üç aşamalı göçün son halkası).
+package: llama-index-workflows
+release_version: "2.26.1"
 image_digest: "sha256:a6b7c8d9e0f12a3b4c5d6e7f8a9b0c1d2e3f4a5b"
 lockfile_sha256: "4321098765abcdef0123456789abcdef01234567"
-docs_revision: "v0.1.0"
+docs_revision: "v2.26.1"
 worker_protocol: 1
+# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
+# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
+# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
+simulation: reference-worker
+implementation: embedded-sim
 capabilities:
-  tool_calling: verified
-  streaming: verified
-  async_event_queue: verified
-  service_orchestration: verified
-  gateway_compatibility: verified
+  tool_calling: declared
+  streaming: declared
+  async_event_queue: declared
+  service_orchestration: declared
+  gateway_compatibility: declared
 security:
   sbom_ref: artifacts/sbom/llama-agents.json
   scan_status: passed

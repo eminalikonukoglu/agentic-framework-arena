@@ -7,6 +7,7 @@ export const DICT_COMPARISON_LAB: Record<string, string> = {
   "Öncelik ağırlıklarını belirleyin, 2D Pareto dengesini inceleyin ve kazanan adayı seçin. Skorlar seçili deneyin ölçümlerinden hesaplanır.": "Set the priority weights, explore the 2D Pareto balance and pick the winning candidate. Scores are computed from the selected experiment's measurements.",
 
   // Durum çubuğu ve durum mesajları
+  "Deney seçimi ve durum": "Experiment selection and status",
   "Sıralama alınamadı.": "Ranking could not be retrieved.",
   "Aday Havuzu: ": "Candidate Pool: ",
   "Uygun": "Eligible",
@@ -27,6 +28,7 @@ export const DICT_COMPARISON_LAB: Record<string, string> = {
   "Hız": "Speed",
   "┄ Pareto sınırı": "┄ Pareto frontier",
   "┄ Kalite eşiği · ": "┄ Quality threshold · ",
+  "◌ Baraj altı": "◌ Below threshold",
   "◎ Lider · ": "◎ Leader · ",
 
   // Seçili framework ayrıntıları
@@ -88,6 +90,26 @@ export const DICT_COMPARISON_LAB: Record<string, string> = {
   "Hard gate: F1 ": "Hard gate: F1 ",
   "Kalite ": "Quality ",
   "Ölçülmüş sonuç yok.": "No measured results.",
+
+  // REV-3 E3: ranking güdümlü "Elenenler" bölümü
+  "Elenenler": "Eliminated",
+  "JSON şema kontrolü başarısız.": "JSON schema check failed.",
+
+  "Zor kabul kuralı (mandatoryFailure) tetiklendi.": "Mandatory failure gate (mandatoryFailure) triggered.",
+  " — bu durumda sonuç güncellemesi beklenmez.": " — no result updates are expected in this state.",
+  "Sağlayıcı raporu (tam)": "Provider-reported (exact)",
+  "BPE türetilmiş": "BPE-derived",
+  "Mock ölçümü": "Mock measurement",
+  "Tahminî": "Estimated",
+  "Karışık": "Mixed",
+  "Kayıt yok": "No record",
+  "Hard gate başarısız.": "Hard gate failed.",
+  "Kalite barajının altında.": "Below the quality threshold.",
+  "Ölçülmedi · ": "Not measured · ",
+  "Koşu başarısız oldu; ölçüm üretilmedi.": "The run failed; no measurement was produced.",
+  "Koşu iptal edildi; ölçüm üretilmedi.": "The run was cancelled; no measurement was produced.",
+  "Koşu tamamlanmadı; ölçüm üretilmedi.": "The run did not finish; no measurement was produced.",
+  "Sıralama hesaplanıyor…": "Computing ranking…",
 
   // Framework pipeline akışları (frameworkRuns verisi, render sırasında çevrilir)
   "Graph tabanlı durum makinesi. Her düğüm bir ajan veya araç çağrısıdır; kenarlar koşullara göre yönlendirir.": "Graph-based state machine. Each node is an agent or tool call; edges route based on conditions.",

@@ -59,7 +59,7 @@ export function useExperiment(experimentId: string | null) {
     inFlight.current = true;
     try {
       const detail = await api<Experiment>(`/v1/experiments/${id}`);
-      const feed = await api<{ events: ArenaEvent[]; last_seq: number }>(
+      const feed = await api<{ events: ArenaEvent[]; last_seq: number; next_seq?: number }>(
         `/v1/experiments/${id}/events?after=${lastSeq.current}`,
       );
       if (currentId.current !== id) return; // switched while loading
@@ -68,7 +68,9 @@ export function useExperiment(experimentId: string | null) {
         setEvents([]);
       }
       if (feed.events.length) {
-        lastSeq.current = feed.last_seq;
+        // [3-02] İmleç DÖNDÜRÜLEN son olaya ilerler (next_seq): limit kesmesi
+        // (500+) artık aradaki olayları kalıcı olarak kaybettirmez.
+        lastSeq.current = feed.next_seq ?? feed.last_seq;
         // seq bazlı birleştirme: aynı seq'ten çift ekleme olamaz, sıra korunur, son 500 tutulur.
         setEvents((prev) => {
           const bySeq = new Map<number, ArenaEvent>();
@@ -83,8 +85,12 @@ export function useExperiment(experimentId: string | null) {
       if (currentId.current !== id) return;
       setError(e instanceof ApiError ? e.message : "Deney verisi alınamadı.");
     } finally {
-      inFlight.current = false;
-      setLoading(false);
+      // E2: kilit ve loading yalnız hâlâ aynı deneyi yüklerken bırakılır —
+      // bayat yanıt, yeni deneyin kilidini açmasın / loading'i erken kapatmasın.
+      if (currentId.current === id) {
+        inFlight.current = false;
+        setLoading(false);
+      }
     }
   }, []);
 

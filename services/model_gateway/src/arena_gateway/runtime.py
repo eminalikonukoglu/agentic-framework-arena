@@ -27,7 +27,10 @@ class ModelGateway:
     """Executes physical LLM requests and owns the canonical usage ledger (ADR-0006)."""
 
     def __init__(self) -> None:
-        self.ledger = UsageLedger()
+        ledger_path = os.environ.get("ARENA_USAGE_LEDGER", "data/usage_ledger.jsonl")
+        # [6-03] Fiziksel istek kayıtları diske JSONL olarak da yazılır (best-effort);
+        # restart'ta kanıt kaybolmaz. Değer boş bırakılırsa sink devre dışı kalır.
+        self.ledger = UsageLedger(sink_path=ledger_path or None)
         provider = build_provider("ARENA_PROVIDER", default_model="mock-agent-model")
         if provider is None:
             # No credential configured: offline MockProvider keeps the benchmark runnable.

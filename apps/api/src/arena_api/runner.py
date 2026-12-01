@@ -65,19 +65,36 @@ class RunLimitExceeded(Exception):
     """Raised inside a worker when it exceeded a RunSpec budget (max_calls)."""
 
 
+class _AnyEvent:
+    """Birden fazla ``threading.Event``'in tek bir 'herhangi biri set'li görünümü (REV-3 D1).
+
+    Koşu düzeyi iptal (watchdog) ile deney düzeyi kullanıcı iptali AYRI event'lerde
+    tutulur; işçi protokolü ikisini de gözlemleyebilir ama watchdog yalnız kendi
+    koşu event'ini set eder — deneyin diğer framework'leri etkilenmez.
+    """
+
+    def __init__(self, *events: threading.Event) -> None:
+        self._events = [event for event in events if event is not None]
+
+    def is_set(self) -> bool:
+        return any(event.is_set() for event in self._events)
+
+
 class CapturingProtocol(WorkerProtocol):
     """WorkerProtocol that keeps the JSONL events in memory instead of writing to stdout.
 
-    The experiment-level ``cancel_flag`` (threading.Event) is wired in so a running
-    worker observes cancellation at every event / model-call boundary. RunSpec
-    budgets (``max_calls``) are enforced here too (ADR-0005 watchdog contract).
+    ``cancel_flag`` cooperative-cancellation kaynağıdır (REV-3 D1): normalde koşu
+    düzeyi event (watchdog), çağıran deney düzeyi kullanıcı iptalini de içeren
+    birleşik bir görünüm (_AnyEvent) geçirir. İşçi iptali her olay / model-çağrı
+    sınırında gözlemlenir. RunSpec bütçeleri (``max_calls``) da burada uygulanır
+    (ADR-0005 watchdog sözleşmesi).
     """
 
     def __init__(
         self,
         spec: RunSpec,
         sink: Callable[[ArenaEvent], None],
-        cancel_flag: threading.Event | None = None,
+        cancel_flag: threading.Event | _AnyEvent | None = None,
     ) -> None:
         super().__init__(spec)
         self._sink = sink
@@ -223,12 +240,54 @@ def _load_module(framework_id: str) -> tuple[Any, str]:
     return module, name
 
 
+_CAPABILITY_VALUES = frozenset(
+    {"verified", "declared", "pending_provider_probe", "unsupported", "unknown"}
+)
+_SIMULATION_MODES = frozenset({"reference-worker", "sdk-integration"})
+_IMPLEMENTATION_MODES = frozenset({"embedded-sim", "native-worker"})
+_STATUS_VALUES = frozenset(
+    {
+        "not_installed",
+        "pulling",
+        "ready_cold",
+        "ready_warm",
+        "busy",
+        "degraded",
+        "update_available",
+        "blocked",
+    }
+)
+
+
 def validate_manifest(manifest: dict[str, Any], framework_id: str) -> list[str]:
+    """Manifest sözleşme denetimi — packages/contracts/schemas/framework-manifest.json ile hizalı.
+
+    Gece döngüsü [5-03]: schema dosyası hiç yüklenmediği için manifest'ler kendi
+    resmi şemasını ihlal edebiliyordu (declared enum-dışı, simulation/implementation
+    tanımsız). Bağımlılıksız mini-doğrulayıcı, şemanın kritik kısımlarını zorlar:
+    zorunlu anahtarlar + capabilities/simulation/implementation/status enum'ları.
+    """
     errors = [f"missing key: {key}" for key in MANIFEST_REQUIRED_KEYS if key not in manifest]
     if manifest.get("id") not in (None, framework_id):
         errors.append(f"id mismatch: {manifest.get('id')} != {framework_id}")
     if manifest.get("worker_protocol") not in (None, 1):
         errors.append("unsupported worker_protocol")
+    capabilities = manifest.get("capabilities")
+    if not isinstance(capabilities, dict):
+        errors.append("capabilities bir eşleme olmalı")
+    else:
+        for key, value in capabilities.items():
+            if value not in _CAPABILITY_VALUES:
+                errors.append(f"capability {key}: tanımsız değer {value!r} (şema enum'u dışında)")
+    simulation = manifest.get("simulation")
+    if simulation is not None and simulation not in _SIMULATION_MODES:
+        errors.append(f"simulation: tanımsız değer {simulation!r}")
+    implementation = manifest.get("implementation")
+    if implementation is not None and implementation not in _IMPLEMENTATION_MODES:
+        errors.append(f"implementation: tanımsız değer {implementation!r}")
+    status = manifest.get("status")
+    if status is not None and status not in _STATUS_VALUES:
+        errors.append(f"status: tanımsız değer {status!r}")
     return errors
 
 
@@ -259,14 +318,19 @@ _CONFLICT_COUNT_KEYS = ("conflict_count", "conflicts_detected", "contradictions_
 
 
 def extract_conflict_count(output: dict[str, Any]) -> int | None:
-    """Number of conflicts a worker reported, regardless of its native output shape."""
+    """Number of conflicts a worker reported, regardless of its native output shape.
+
+    Gece döngüsü [6-01]: negatif sayı GEÇERSİZDİR — işçi "-5 çelişki" raporlarsa bu
+    bir sayım değil şema ihlalidir; ``None`` döner ve ``valid_report_schema`` False
+    olur. Böylece F1'in 1'i aşması ve ``eligible=True`` olması imkansızlaşır.
+    """
     for key in _CONFLICT_LIST_KEYS:
         value = output.get(key)
         if isinstance(value, list):
             return len(value)
     for key in _CONFLICT_COUNT_KEYS:
         value = output.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             return value
     return None
 
@@ -280,7 +344,90 @@ def valid_report_schema(output: Any) -> bool:
     )
 
 
-def score_output(output: Any, labeled: int, threshold: float) -> dict[str, Any]:
+# --------------------------------------------------------------------------- kabul kuralı (REV-3 D4/D5)
+
+
+def normalize_acceptance_rule(rule: Any) -> dict[str, Any] | None:
+    """task_data['acceptanceRule'] alanını doğrulayıp normalize eder (D4/D5 ortak yol).
+
+    Beklenen şekil UI ile aynı anahtarları taşır: metric, calculation, operator,
+    minimumPercent (0<v≤100, sayıya çevrilebilir), sampleCount (>0 tamsayı),
+    repetitions (>0 tamsayı), mandatoryFailure (metin). Alan yoksa/boşsa None
+    döner; geçersiz değer Türkçe mesajla ValueError fırlatır (main.py bunu
+    TASK_DATA_INVALID zarfına çevirir).
+
+    Dürüst kapsam notu (D5): scorer şimdilik yalnız ``mandatoryFailure`` terimini
+    çıktı metninde arar. ``sampleCount`` ile örnek seçimini sınırlandırmak için
+    fixture şemasında (benchmarks/fixtures/doc-review/manifest.json) örnek düzeyi
+    etiket/alt-küme alanı bulunmadığından bu kısım UYGULANMAZ; kural yine de
+    experiment kaydına aynen kaydedilir. Sınır, sözlü vaatten fazlasını iddia
+    etmemek için bilinçli kabul edilmiştir.
+    """
+    if rule is None:
+        return None
+    if not isinstance(rule, dict):
+        raise ValueError("acceptanceRule bir JSON nesnesi olmalı.")
+    normalized: dict[str, Any] = {}
+
+    if rule.get("minimumPercent") is not None:
+        raw = rule["minimumPercent"]
+        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+            raise ValueError("acceptanceRule.minimumPercent sayıya çevrilebilir olmalı.")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("acceptanceRule.minimumPercent sayıya çevrilemedi.") from exc
+        if not math.isfinite(value) or not (0 < value <= 100):
+            raise ValueError("acceptanceRule.minimumPercent 0'dan büyük 100'den küçük eşit bir sayı olmalı.")
+        normalized["minimumPercent"] = value
+
+    if rule.get("sampleCount") is not None:
+        raw = rule["sampleCount"]
+        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+            raise ValueError("acceptanceRule.sampleCount sayıya çevrilebilir olmalı.")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("acceptanceRule.sampleCount sayıya çevrilemedi.") from exc
+        if not math.isfinite(value) or not value.is_integer() or value <= 0:
+            raise ValueError("acceptanceRule.sampleCount 0'dan büyük bir tamsayı olmalı.")
+        normalized["sampleCount"] = int(value)
+
+    if rule.get("repetitions") is not None:
+        raw = rule["repetitions"]
+        if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+            raise ValueError("acceptanceRule.repetitions sayıya çevrilebilir olmalı.")
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("acceptanceRule.repetitions sayıya çevrilemedi.") from exc
+        if not math.isfinite(value) or not value.is_integer() or value <= 0:
+            raise ValueError("acceptanceRule.repetitions 0'dan büyük bir tamsayı olmalı.")
+        normalized["repetitions"] = int(value)
+
+    if rule.get("mandatoryFailure") is not None:
+        term = rule["mandatoryFailure"]
+        if not isinstance(term, str):
+            raise ValueError("acceptanceRule.mandatoryFailure bir metin olmalı.")
+        term = term.strip()
+        if term:
+            normalized["mandatoryFailure"] = term
+
+    return normalized or None
+
+
+def score_output(
+    output: Any,
+    labeled: int,
+    threshold: float,
+    acceptance_rule: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Score one worker output; D5: optional acceptance-rule evaluation.
+
+    ``mandatoryFailure`` terimi çıktı metninde (JSON serileştirmesi üzerinden,
+    büyük/küçük harf duyarsız) aranır; eşleşme o tekrarın hard-gate değerlendirmesini
+    düşürür — çağıran taraf (_run_candidate) bu tekrarı FAIL sayar.
+    """
     schema_ok = valid_report_schema(output)
     predicted = extract_conflict_count(output) if schema_ok else None
     tp = min(predicted or 0, labeled)
@@ -291,7 +438,7 @@ def score_output(output: Any, labeled: int, threshold: float) -> dict[str, Any]:
         _evaluator.evaluate_criterion("valid_schema", CriterionPolicy.REQUIRED, schema_ok, True, "json_schema"),
         _evaluator.evaluate_criterion("conflict_f1", CriterionPolicy.REQUIRED, round(f1, 4), threshold, "labeled_f1"),
     ]
-    return {
+    result = {
         "schema_pass": schema_ok,
         "predicted_conflicts": predicted,
         "labeled_conflicts": labeled,
@@ -301,6 +448,27 @@ def score_output(output: Any, labeled: int, threshold: float) -> dict[str, Any]:
         "eligible": _evaluator.check_hard_gates(criteria),
         "criteria": [c.model_dump(mode="json") for c in criteria],
     }
+    term = (acceptance_rule or {}).get("mandatoryFailure")
+    if term:
+        # Gece döngüsü: frontend çoklu hard-gate seçimini ", " ile birleştirip
+        # gönderir; backend terimleri AYRI AYRI arar (herhangi birisi çıkarsa isabet).
+        terms = [t.strip() for t in str(term).split(",") if t.strip()]
+        haystack = json.dumps(output, ensure_ascii=False) if output is not None else ""
+        lowered = haystack.casefold()
+        hit_terms = [t for t in terms if t.casefold() in lowered]
+        mandatory_hit = bool(hit_terms)
+        criteria.append(
+            _evaluator.evaluate_criterion(
+                "mandatory_failure", CriterionPolicy.REQUIRED, not mandatory_hit, True, "mandatory_failure_term"
+            )
+        )
+        result["mandatory_failure_hit"] = mandatory_hit
+        result["mandatory_failure_term"] = term
+        result["mandatory_failure_terms_hit"] = hit_terms
+        # eligible artık üçüncü REQUIRED kriteri de kapsar (eşleşmede False).
+        result["eligible"] = _evaluator.check_hard_gates(criteria)
+        result["criteria"] = [c.model_dump(mode="json") for c in criteria]
+    return result
 
 
 # --------------------------------------------------------------------------- telemetry
@@ -397,6 +565,12 @@ def run_worker(
     repetition instead of blocking the experiment forever. Cancellation is
     observed by the worker protocol itself, so runs abort at the next event or
     model-call boundary.
+
+    REV-3 D1: watchdog zaman aşımı YALNIZ koşu düzeyi (run-local) iptal
+    event'ini set eder; ``cancel_flag`` (deney düzeyi kullanıcı iptali) asla
+    buradan yazılmaz — tek framework'ün asılması deneyin diğer framework'lerine
+    sıçramaz. Kullanıcı iptali yalnız İÇERİ doğru yayılır: ``cancel_flag``
+    protokole birleşik görünümle iletilir ve işçi kooperatif olarak durur.
     """
     module, entry = _load_module(framework_id)
     spec = RunSpec(
@@ -419,11 +593,15 @@ def run_worker(
         if on_event:
             on_event(record)
 
-    protocol = CapturingProtocol(spec, sink, cancel_flag=cancel_flag)
+    # D1: koşuya özel iptal event'i — watchdog yalnız bunu set eder.
+    run_cancel = threading.Event()
+    # Birleşik görünüm: koşu iptali VEYA deney düzeyi kullanıcı iptali (içeri doğru).
+    watch = _AnyEvent(run_cancel, cancel_flag) if cancel_flag is not None else run_cancel
+    protocol = CapturingProtocol(spec, sink, cancel_flag=watch)
     started = time.perf_counter()
     error: str | None = None
     output: Any = None
-    if cancel_flag is not None and cancel_flag.is_set():
+    if watch.is_set():
         error = "cancelled"
     else:
         pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"worker-{framework_id}")
@@ -435,9 +613,10 @@ def run_worker(
             # Python threads cannot be killed: signal cooperative cancellation so the
             # leaked worker stops issuing LLM calls / emitting events at its next
             # protocol boundary instead of burning tokens behind a dead run (report 03 §2.1).
+            # D1: yalnız KOŞU düzeyi event set edilir; deney düzeyi cancel_flag'e
+            # dokunulmaz, böylece deney sıradaki framework'lerle devam eder.
             protocol.cancel()
-            if cancel_flag is not None:
-                cancel_flag.set()
+            run_cancel.set()
         except RunCancelled:
             error = "cancelled"
         except RunLimitExceeded as exc:

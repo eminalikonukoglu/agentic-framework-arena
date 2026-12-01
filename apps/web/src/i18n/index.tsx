@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { DICT_SHARED } from "./dict-shared";
 import { DICT_DASHBOARD } from "./dict-dashboard";
 import { DICT_FRAMEWORK_HUB } from "./dict-framework-hub";
@@ -54,6 +54,11 @@ const I18nContext = createContext<I18nContextValue>({
 
 export function I18nProvider({ children }: { children: React.ReactNode }) {
   const [lang, setLangState] = useState<Lang>(() => readInitialLang());
+
+  // Dil değiştikçe <html lang> güncellenir (ekran okuyucular ve yazım denetimi için).
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   const value = useMemo<I18nContextValue>(() => {
     const t = (key: string): string => {

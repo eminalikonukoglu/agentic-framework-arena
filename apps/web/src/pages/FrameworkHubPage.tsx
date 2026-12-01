@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CAPABILITIES, FRAMEWORKS_DATA, THEME } from "../data/mockData";
 import { FRAMEWORK_EXTRA, FRAMEWORK_REPOS } from "../data/frameworkInfo";
+import { ApiError, FRAMEWORK_IDS, post, type Verification } from "../api/client";
 import { useGitHubStars, type RepoInfo } from "../api/useGitHubStars";
 import { PageHeader } from "../components/UI";
 import { useI18n } from "../i18n";
@@ -151,13 +152,41 @@ const FRAMEWORK_DETAILS: Record<string, {
   },
 };
 
-export function FrameworkHubPage() {
+/**
+ * Framework yetenek matrisi gövdesi (arama/filtre çubuğu, 10×10 matris tablosu ve
+ * profil detay paneli). Hem bağımsız sayfada hem de Genel Bakış sayfasına gömülü
+ * kullanılır — iki sekme birleştirildi, matrisin işlevi aynen korundu.
+ */
+export function FrameworkMatrixSection() {
   const { t, locale } = useI18n();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [selectedFw, setSelectedFw] = useState<string | null>(null);
   const [matrixDetail, setMatrixDetail] = useState<{ fw: string; cap: string; val: number } | null>(null);
   const stars = useGitHubStars();
+  // Uyumluluk doğrulaması (Geliştirme Stüdyosu'ndan taşındı): sunucuda gerçek
+  // manifest + worker smoke testi koşturur; sonuç matris satırlarında rozetlenir.
+  const [verifications, setVerifications] = useState<Record<string, Verification>>({});
+  const [verifying, setVerifying] = useState(false);
+  const [verifyError, setVerifyError] = useState("");
+
+  async function verify(ids: string[]) {
+    setVerifying(true);
+    setVerifyError("");
+    try {
+      for (const id of ids) {
+        const result = await post<Verification>(`/v1/frameworks/${id}/verify`);
+        setVerifications((prev) => ({ ...prev, [id]: result }));
+      }
+    } catch (e) {
+      setVerifyError(e instanceof ApiError ? e.message : t("Doğrulama başarısız."));
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  const verifiedCount = Object.values(verifications).filter((v) => v.verification_status === "verified").length;
+  const verStateOf = (name: string): Verification | undefined => verifications[FRAMEWORK_IDS[name] ?? ""];
 
   const fmtCompact = (n: number) =>
     new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 }).format(n);
@@ -212,15 +241,8 @@ export function FrameworkHubPage() {
   }, [selectedFw, matrixDetail]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
-      <PageHeader
-        eyebrow={t("AŞAMA 1 · FRAMEWORK MATRİSİ")}
-        title={t("10 Framework Yetenek ve Profil Merkezi")}
-        description={t("Tüm kayıtlı framework'lerin yerel ve adaptör yeteneklerini karşılaştırın. Bir framework'e tıklayarak detaylı mimari, bağlantılar ve puanları görün.")}
-      />
-
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
-        {/* Matrix */}
+    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
+      {/* Matrix */}
         <section className="arena-card">
           <div
             style={{
@@ -255,8 +277,26 @@ export function FrameworkHubPage() {
               <span><span style={{ color: THEME.green }}>■</span> {t("Yerel")}</span>
               <span><span style={{ color: THEME.blue }}>■</span> {t("Adaptör")}</span>
               <span><span style={{ color: THEME.subtle }}>■</span> {t("Belirsiz")}</span>
+              <span aria-hidden="true" style={{ width: 1, height: 14, backgroundColor: THEME.line }} />
+              <span
+                className="arena-mono"
+                title={t("Sunucuda smoke test ile doğrulanan framework işçisi sayısı")}
+              >
+                {verifiedCount}/{Object.keys(FRAMEWORK_IDS).length} {t("Doğrulandı")}
+              </span>
+              <button
+                type="button"
+                className="arena-btn"
+                disabled={verifying}
+                style={{ padding: "4px 10px", fontSize: 11 }}
+                onClick={() => void verify(Object.values(FRAMEWORK_IDS))}
+              >
+                {verifying ? t("Doğrulanıyor…") : t("Tümünü Doğrula")}
+              </button>
             </div>
           </div>
+
+          {verifyError && <div role="alert" style={{ padding: "8px 16px", color: THEME.red, fontSize: 12 }}>{verifyError}</div>}
 
           <div style={{ overflowX: "auto" }}>
             <table className="arena-table" style={{ whiteSpace: "nowrap" }}>
@@ -290,20 +330,49 @@ export function FrameworkHubPage() {
                         backgroundColor: isSelected ? "var(--accent-cyan-soft)" : "transparent",
                         cursor: "pointer",
                       }}
+                      // E6: satır klavyeyle de açılıp kapanabilir (Tab + Enter/Boşluk).
+                      tabIndex={0}
+                      aria-pressed={isSelected}
                       onClick={() => {
                         setMatrixDetail(null);
                         setSelectedFw(isSelected ? null : fw.name);
                       }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          setMatrixDetail(null);
+                          setSelectedFw(isSelected ? null : fw.name);
+                        }
+                      }}
                     >
                       <td style={{ fontWeight: 600, color: isSelected ? THEME.cyan : THEME.text }}>
-                        <button
-                          type="button"
-                          aria-expanded={isSelected}
-                          aria-controls={isSelected ? "framework-profile" : undefined}
-                          style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }}
-                        >
-                          {fw.name}
-                        </button>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                          {/* E6: düğme gerçek işlev aldı — satırla aynı aç/kapa davranışı. */}
+                          <button
+                            type="button"
+                            aria-expanded={isSelected}
+                            aria-controls={isSelected ? "framework-profile" : undefined}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setMatrixDetail(null);
+                              setSelectedFw(isSelected ? null : fw.name);
+                            }}
+                            style={{ background: "none", border: 0, padding: 0, font: "inherit", color: "inherit", cursor: "pointer" }}
+                          >
+                            {fw.name}
+                          </button>
+                          {(() => {
+                            // Doğrulama rozeti: yeşil=verified, kırmızı=failed, gri=henüz doğrulanmadı.
+                            const v = verStateOf(fw.name);
+                            return (
+                              <span
+                                aria-hidden="true"
+                                title={v ? (v.verification_status === "verified" ? t("Doğrulandı") : t("Doğrulama başarısız.")) : t("Doğrulanmadı")}
+                                style={{ width: 6, height: 6, borderRadius: "50%", flexShrink: 0, backgroundColor: v ? (v.verification_status === "verified" ? THEME.green : THEME.red) : THEME.subtle }}
+                              />
+                            );
+                          })()}
+                        </span>
                         <div style={{ fontSize: 10, color: THEME.muted, fontWeight: 400 }}>{fw.architecture}</div>
                       </td>
                       <td style={{ textAlign: "center", padding: "8px 8px" }}>
@@ -473,6 +542,58 @@ export function FrameworkHubPage() {
                     </div>
                   </div>
                 )}
+
+                {/* Uyumluluk doğrulaması (Geliştirme Stüdyosu'ndan taşındı): sunucuda gerçek smoke test. */}
+                <div
+                  style={{
+                    backgroundColor: THEME.panelAlt,
+                    border: `1px solid ${THEME.line}`,
+                    borderRadius: 8,
+                    padding: "12px 14px",
+                  }}
+                >
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap", marginBottom: 8 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: THEME.subtle, textTransform: "uppercase", letterSpacing: "0.07em" }}>
+                      {t("Uyumluluk Doğrulaması")}
+                    </div>
+                    <button
+                      type="button"
+                      className="arena-btn"
+                      disabled={verifying}
+                      style={{ padding: "4px 10px", fontSize: 11 }}
+                      onClick={() => selectedFw && void verify([FRAMEWORK_IDS[selectedFw]!])}
+                    >
+                      {verifying ? t("Doğrulanıyor…") : t("Doğrula")}
+                    </button>
+                  </div>
+                  {(() => {
+                    const v = selectedFw ? verStateOf(selectedFw) : undefined;
+                    const ver = (ok: boolean, label: string) =>
+                      ok ? <span style={{ color: THEME.green }}>✓ {label}</span> : <span style={{ color: THEME.red }}>✗ {label}</span>;
+                    if (!v) {
+                      return <div style={{ fontSize: 12, color: THEME.muted }}>{t("Henüz doğrulanmadı")} — {t("Doğrula")} {t("düğmesi manifest şemasını denetler ve işçiyi sunucuda smoke testten geçirir.")}</div>;
+                    }
+                    return (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 12.5 }}>
+                        <div style={{ fontWeight: 700, color: v.verification_status === "verified" ? THEME.green : THEME.red }}>
+                          {v.verification_status === "verified" ? `✓ ${t("Doğrulandı")}` : `✗ ${t("Doğrulama başarısız.")}`}
+                        </div>
+                        <div>
+                          {ver(v.manifest_valid, "Manifest (schema v1)")}
+                          {v.manifest_errors.length > 0 && (
+                            <span style={{ color: THEME.red }}> — {t("Manifest hataları: ")}{v.manifest_errors.join(", ")}</span>
+                          )}
+                        </div>
+                        <div>
+                          {ver(v.smoke_test.passed, `Smoke test · ${v.smoke_test.duration_ms} ms · ${v.smoke_test.events} ${t("olay")}`)}
+                          {v.smoke_test.error && (
+                            <span style={{ color: THEME.red }}> — {t("Smoke test hatası: ")}{v.smoke_test.error}</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
 
                 {/* Links */}
                 <div style={{ display: "flex", gap: 8 }}>
@@ -719,6 +840,24 @@ export function FrameworkHubPage() {
           </div>
         )}
       </div>
+  );
+}
+
+/**
+ * Bağımsız Framework Matrisi sayfası. Sekmeler Genel Bakış ile birleştirildiği
+ * için /framework-hub yolu artık Genel Bakış'a yönlendirir; bileşen geriye
+ * dönük uyumluluk için korunur.
+ */
+export function FrameworkHubPage() {
+  const { t } = useI18n();
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      <PageHeader
+        eyebrow={t("AŞAMA 1 · FRAMEWORK MATRİSİ")}
+        title={t("10 Framework Yetenek ve Profil Merkezi")}
+        description={t("Tüm kayıtlı framework'lerin yerel ve adaptör yeteneklerini karşılaştırın. Bir framework'e tıklayarak detaylı mimari, bağlantılar ve puanları görün.")}
+      />
+      <FrameworkMatrixSection />
     </div>
   );
 }

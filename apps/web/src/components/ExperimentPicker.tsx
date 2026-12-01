@@ -7,21 +7,34 @@ export function ExperimentPicker({
   list,
   value,
   onChange,
+  prominent = false,
 }: {
   list: ExperimentSummary[];
   value: string | null;
   onChange: (id: string) => void;
+  /** Karar sayfalarında seçim alanını büyütüp vurgular (daha belirgin seçim kutusu). */
+  prominent?: boolean;
 }) {
   const { t, locale } = useI18n();
   if (!list.length) return null;
   return (
-    <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12, color: THEME.muted }}>
+    <label style={{ display: "inline-flex", alignItems: "center", gap: 8, fontSize: prominent ? 13 : 12, fontWeight: prominent ? 700 : 400, color: prominent ? THEME.text : THEME.muted }}>
       {t("Deney")}
       <select
         className="arena-select"
         value={value ?? ""}
         onChange={(event) => onChange(event.target.value)}
-        style={{ maxWidth: 320, background: THEME.panelAlt, color: THEME.text, border: `1px solid ${THEME.line}`, borderRadius: 6, padding: "6px 8px" }}
+        style={{
+          maxWidth: prominent ? 420 : 320,
+          fontSize: prominent ? 13 : undefined,
+          fontWeight: 600,
+          background: THEME.panelAlt,
+          color: THEME.text,
+          border: `1px solid ${prominent ? THEME.cyan : THEME.line}`,
+          borderRadius: 6,
+          padding: prominent ? "8px 12px" : "6px 8px",
+          cursor: "pointer",
+        }}
       >
         {list.map((item) => (
           <option key={item.id} value={item.id}>

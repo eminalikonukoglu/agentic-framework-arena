@@ -2,15 +2,25 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { CAPABILITIES, FRAMEWORKS_DATA, THEME } from "../data/mockData";
 import { FRAMEWORK_PIPELINES } from "../data/frameworkRuns";
-import { ApiError, api, frameworkName, post, STATUS_LABEL, type Candidate, type Ranking, type SystemStatus } from "../api/client";
+import { ApiError, api, frameworkName, post, STATUS_LABEL, type Candidate, type RankedCandidate, type Ranking, type SystemStatus } from "../api/client";
 import { resolveExperimentId, useExperiment, useExperimentList } from "../api/useExperiment";
 import { ExperimentPicker, NoExperiment } from "../components/ExperimentPicker";
-import { KVRow, PageHeader } from "../components/UI";
+import { KVRow } from "../components/UI";
 import { useI18n } from "../i18n";
 
 const DEFAULT_WEIGHTS = [40, 25, 20, 15];
 const DEFAULT_MIN_QUALITY = 80;
 const METRIC_LABELS = ["Kalite", "Hız", "Token Verimliliği", "Güvenilirlik"] as const;
+
+// [4-10] usage kaynağını kullanıcıya dürüstçe etiketle (kesin / türetilmiş / mock).
+const USAGE_SOURCE_LABEL: Record<string, string> = {
+  provider_reported: "Sağlayıcı raporu (tam)",
+  derived: "BPE türetilmiş",
+  measured: "Mock ölçümü",
+  estimated: "Tahminî",
+  mixed: "Karışık",
+  none: "Kayıt yok",
+};
 
 /** Axis domain that fits the measured values, in steps of 10. */
 function domainOf(values: number[]): [number, number] {
@@ -37,7 +47,12 @@ export function ComparisonLabPage() {
   useEffect(() => {
     detailHeading.current?.scrollIntoView({ block: "nearest" });
   }, [selectedId]);
-  useEffect(() => setSelectedId(null), [expId]);
+  // E3: deney değişince bayat sıralama/hata/ seçim kalmasın — tek noktadan sıfırlanır.
+  useEffect(() => {
+    setSelectedId(null);
+    setRanking(null);
+    setRankError("");
+  }, [expId]);
 
   // F-06: model etiketi API'nin bildirdiği gerçek model id'sinden okunur (model_snapshot serbest metindir).
   const [modelId, setModelId] = useState("");
@@ -69,7 +84,12 @@ export function ComparisonLabPage() {
         min_quality: minQuality,
       })
         .then((r) => alive && (setRanking(r), setRankError("")))
-        .catch((e) => alive && setRankError(e instanceof ApiError ? e.message : t("Sıralama alınamadı.")));
+        .catch((e) => {
+          // E3: başarısız istek eski sıralamayı ekranda bırakmasın.
+          if (!alive) return;
+          setRanking(null);
+          setRankError(e instanceof ApiError ? e.message : t("Sıralama alınamadı."));
+        });
     }, 200);
     return () => {
       alive = false;
@@ -79,10 +99,33 @@ export function ComparisonLabPage() {
   }, [expId, measuredKey, totalW, weights, minQuality]);
 
   const byFw = useMemo(() => Object.fromEntries(candidates.map((c) => [c.framework_id, c])), [candidates]);
-  const ranked = ranking?.ranked ?? [];
+  // Uygunluk kümesi (hard gate + kalite barajı) yalnız API yanıtından gelir.
+  const eligibleIds = new Set((ranking?.ranked ?? []).map((r) => r.framework_id));
+  // Ağırlıklar her değiştiğinde sıralama anında güncellensin: API beklenmeden,
+  // backend ile aynı formülle (Σ metrik×ağırlık / Σ ağırlık) istemci tarafında
+  // yeniden puanlanıp sıralanır. API yanıtı geldiğinde uygunluk kümesi tazelenir.
+  const ranked = useMemo<RankedCandidate[]>(() => {
+    const apiRanked = ranking?.ranked ?? [];
+    if (!totalW) return apiRanked;
+    // Ağırlıkları isimli anahtarlara al; dizi indeksleri noUncheckedIndexedAccess
+    // altında `| undefined` döndürür, `?? 0` ile koru.
+    const w = {
+      quality: weights[0] ?? 0,
+      speed: weights[1] ?? 0,
+      token: weights[2] ?? 0,
+      reliability: weights[3] ?? 0,
+    };
+    return apiRanked
+      .map((r) => ({
+        ...r,
+        total_score:
+          (r.breakdown.quality * w.quality + r.breakdown.speed * w.speed
+            + r.breakdown.token * w.token + r.breakdown.reliability * w.reliability) / totalW,
+      }))
+      .sort((a, b) => b.total_score - a.total_score || a.framework_id.localeCompare(b.framework_id));
+  }, [ranking, weights, totalW]);
   const top = ranked[0];
   const topCandidate = top ? byFw[top.framework_id] : undefined;
-  const eligibleIds = new Set(ranked.map((r) => r.framework_id));
   const selected: Candidate | undefined = candidates.find((c) => c.id === selectedId);
   const selectedName = selected ? frameworkName(selected.framework_id) : "";
   const selectedStatic = FRAMEWORKS_DATA.find(({ name }) => name === selectedName);
@@ -93,7 +136,7 @@ export function ComparisonLabPage() {
   const qualities = measured.map((c) => c.metrics!.quality);
   const [xLo, xHi] = domainOf(speeds);
   const [yLo, yHi] = domainOf(qualities);
-  const chart = { left: 52, right: 560, top: 35, bottom: 273 };
+  const chart = { left: 52, right: 560, top: 35, bottom: 343 };
   const scaleX = (v: number) => chart.left + ((v - xLo) / (xHi - xLo)) * (chart.right - chart.left);
   const scaleY = (v: number) => chart.bottom - ((v - yLo) / (yHi - yLo)) * (chart.bottom - chart.top);
   const ticks = (lo: number, hi: number) => Array.from({ length: Math.floor((hi - lo) / 10) + 1 }, (_, i) => lo + i * 10);
@@ -104,39 +147,94 @@ export function ComparisonLabPage() {
       && (b.metrics!.quality > a.metrics!.quality || b.metrics!.speed > a.metrics!.speed)))
     .sort((a, b) => a.metrics!.speed - b.metrics!.speed);
 
+  // E3: "Elenenler" bölümü yalnız API sıralaması yüklüyken çizilir; eleme gerekçeleri
+  // backend'in döndürdüğü ineligible/below_quality/unmeasured listelerinden okunur
+  // (istemci tarafı tahmin yerine API kararı). unmeasured adaylar "Ölçülmedi" satırı olur.
+  const eliminated = useMemo(() => {
+    if (!ranking) return null;
+    const belowSet = new Set(ranking.below_quality);
+    const rows: { key: string; candidateId: string | null; fid: string; unmeasured: boolean; reason: string }[] = [];
+    for (const fid of ranking.below_quality) {
+      const cand = byFw[fid];
+      const parts: string[] = [];
+      if (cand?.metrics) parts.push(`${t("Kalite ")}${cand.metrics.quality} < ${ranking.min_quality}`);
+      const ev = cand?.evaluation;
+      // Gerekçe metni schema_pass durumunu da hesaba katar.
+      if (ev && !ev.schema_pass) parts.push(t("JSON şema kontrolü başarısız."));
+      if (ev?.mandatory_failure_hit) parts.push(t("Zor kabul kuralı (mandatoryFailure) tetiklendi."));
+      else if (ev && !ev.eligible) parts.push(`${t("Hard gate: F1 ")}${ev.conflict_f1.toFixed(2)} < ${ev.threshold.toFixed(2)}`);
+      rows.push({
+        key: `below-${fid}`,
+        candidateId: cand?.id ?? null,
+        fid,
+        unmeasured: false,
+        reason: `${t("ELENDİ · ")}${parts.join(" · ") || t("Kalite barajının altında.")}`,
+      });
+    }
+    for (const fid of ranking.ineligible) {
+      if (belowSet.has(fid)) continue; // kalite barajı satırında zaten gösterildi
+      const ev = byFw[fid]?.evaluation;
+      const cause = ev?.mandatory_failure_hit
+        ? t("Zor kabul kuralı (mandatoryFailure) tetiklendi.")
+        : ev && !ev.schema_pass
+          ? t("JSON şema kontrolü başarısız.")
+          : ev
+            ? `${t("Hard gate: F1 ")}${ev.conflict_f1.toFixed(2)} < ${ev.threshold.toFixed(2)}`
+            : t("Hard gate başarısız.");
+      rows.push({ key: `inel-${fid}`, candidateId: byFw[fid]?.id ?? null, fid, unmeasured: false, reason: `${t("ELENDİ · ")}${cause}` });
+    }
+    for (const fid of ranking.unmeasured) {
+      const cand = byFw[fid];
+      const cause = cand?.status === "failed"
+        ? t("Koşu başarısız oldu; ölçüm üretilmedi.")
+        : cand?.status === "cancelled"
+          ? t("Koşu iptal edildi; ölçüm üretilmedi.")
+          : t("Koşu tamamlanmadı; ölçüm üretilmedi.");
+      rows.push({ key: `unm-${fid}`, candidateId: cand?.id ?? null, fid, unmeasured: true, reason: `${t("Ölçülmedi · ")}${cause}` });
+    }
+    return rows;
+  }, [ranking, byFw, t]);
+
   if (!expId) return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      <PageHeader eyebrow={t("KARAR MOTORU VE PARETO SINIRI")} title={t("Karşılaştırma Laboratuvarı ve Öneri")} description={t("Ölçülen sonuçlara göre öncelik ağırlıklarını belirleyin ve kazananı seçin.")} />
       <NoExperiment loading={listLoading} error={listError} />
     </div>
   );
 
-  const pending = experiment && experiment.status !== "completed";
+  const activeStatuses = new Set(["created", "built", "running", "paused"]);
+  // [8-01] "güncellenecek" vaadi yalnız hâlâ ilerleyebilecek durumlar için doğru;
+  // failed/cancelled deneyde güncelleme hiç gelmeyeceği için ayrı, dürüst mesaj.
+  const pending = Boolean(experiment && activeStatuses.has(experiment.status));
+  const settledWithoutResults = Boolean(
+    experiment && (experiment.status === "failed" || experiment.status === "cancelled")
+  );
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
-      <PageHeader
-        eyebrow={t("KARAR MOTORU VE PARETO SINIRI")}
-        title={t("Karşılaştırma Laboratuvarı ve Öneri")}
-        description={t("Öncelik ağırlıklarını belirleyin, 2D Pareto dengesini inceleyin ve kazanan adayı seçin. Skorlar seçili deneyin ölçümlerinden hesaplanır.")}
-        right={
-          <>
-            <ExperimentPicker list={list} value={expId} onChange={setChosen} />
-            <div className="arena-status-bar">
-              <span>{t("Aday Havuzu: ")}<strong style={{ color: THEME.text }}>{candidates.length}</strong></span>
-              <span style={{ color: THEME.line }}>|</span>
-              <span style={{ color: THEME.green }}>{eligiblePool.length} {t("Uygun")}</span>
-              <span style={{ color: THEME.line }}>|</span>
-              <span style={{ color: THEME.cyan }}>{t("Lider: ")}<strong>{top ? frameworkName(top.framework_id) : "—"}</strong> ({top ? top.total_score.toFixed(1) : "—"})</span>
-            </div>
-          </>
-        }
-      />
+      {/* Deney seçimi: sayfanın birincil kontrolü — belirgin kart çubuğu (başlık metinleri kaldırıldı). */}
+      <section className="arena-card" style={{ padding: "12px 16px" }} aria-label={t("Deney seçimi ve durum")}>
+        <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
+          <ExperimentPicker list={list} value={expId} onChange={setChosen} prominent />
+          <div className="arena-status-bar" style={{ marginLeft: "auto" }}>
+            <span>{t("Aday Havuzu: ")}<strong style={{ color: THEME.text }}>{candidates.length}</strong></span>
+            <span style={{ color: THEME.line }}>|</span>
+            <span style={{ color: THEME.green }}>{eligiblePool.length} {t("Uygun")}</span>
+            <span style={{ color: THEME.line }}>|</span>
+            <span style={{ color: THEME.cyan }}>{t("Lider: ")}<strong>{top ? frameworkName(top.framework_id) : "—"}</strong> ({top ? top.total_score.toFixed(1) : "—"})</span>
+          </div>
+        </div>
+      </section>
 
       {(error || rankError) && <p role="alert" style={{ color: THEME.red }}>{error || rankError}</p>}
       {pending && experiment && (
         <p role="status" style={{ color: "var(--accent-amber-ink)" }}>
           {t("Deney durumu: ")}{t(STATUS_LABEL[experiment.status])}{t(". Sonuçlar tamamlandıkça güncellenir. ")}<Link to="/execution-arena" state={{ experimentId: expId }}>{t("Arenaya git →")}</Link>
+        </p>
+      )}
+      {settledWithoutResults && experiment && (
+        <p role="status" style={{ color: THEME.muted }}>
+          {t("Deney durumu: ")}{t(STATUS_LABEL[experiment.status])}{t(" — bu durumda sonuç güncellemesi beklenmez.")}
+          <Link to="/execution-arena" state={{ experimentId: expId }}> {t("Arenaya git →")}</Link>
         </p>
       )}
       {experiment && !measured.length && !pending && (
@@ -148,7 +246,7 @@ export function ComparisonLabPage() {
           <section className="arena-card arena-pareto-card">
             <div className="arena-card-header"><h2 className="arena-card-title">{t("Kalite ve Hız Pareto Eğrisi")}</h2></div>
             <div className="arena-pareto-body">
-              <svg viewBox="0 0 590 330" className="arena-pareto-chart" role="group" aria-label={t("Yatay eksende hız, dikey eksende kalite skoru. Ayrıntılar için bir framework noktası seçin.")}>
+              <svg viewBox="0 0 590 400" className="arena-pareto-chart" role="group" aria-label={t("Yatay eksende hız, dikey eksende kalite skoru. Ayrıntılar için bir framework noktası seçin.")}>
                 <rect x={chart.left} y={chart.top} width={chart.right - chart.left} height={chart.bottom - chart.top} rx="5" fill="var(--bg-card-alt)" />
                 {ticks(xLo, xHi).map((v) => (
                   <g key={`x-${v}`}>
@@ -162,9 +260,22 @@ export function ComparisonLabPage() {
                     <text x={chart.left - 10} y={scaleY(v) + 4} textAnchor="end" fill="var(--text-secondary)" fontSize="13">{v}</text>
                   </g>
                 ))}
-                <text x={(chart.left + chart.right) / 2} y="322" textAnchor="middle" fill="var(--text-secondary)" fontSize="14">{t("Hız skoru →")}</text>
+                <text x={(chart.left + chart.right) / 2} y="392" textAnchor="middle" fill="var(--text-secondary)" fontSize="14">{t("Hız skoru →")}</text>
                 <text x={chart.left} y="20" fill="var(--text-secondary)" fontSize="14">{t("Kalite skoru ↑")}</text>
-                {minQuality >= yLo && <line x1={chart.left} y1={scaleY(minQuality)} x2={chart.right} y2={scaleY(minQuality)} stroke="var(--accent-amber-ink)" strokeDasharray="3 4" />}
+                {(() => {
+                  // Asgari kalite barajı: kaydırıcıyla yukarı/aşağı hareket eden eşik çizgisi.
+                  // Çizginin altı soluk bantla gösterilir; baraj görünür alanın altına düşerse
+                  // çizgi tabana sabitlenir (değer etiketi yine görünür kalır).
+                  const y = scaleY(Math.max(minQuality, yLo));
+                  const inDomain = minQuality >= yLo;
+                  return (
+                    <g>
+                      <rect x={chart.left} y={y} width={chart.right - chart.left} height={chart.bottom - y} fill="var(--accent-amber-ink)" opacity="0.07" />
+                      <line x1={chart.left} y1={y} x2={chart.right} y2={y} stroke="var(--accent-amber-ink)" strokeWidth={inDomain ? 2 : 1} strokeDasharray="6 3" opacity={inDomain ? 1 : 0.5} />
+                      <text x={chart.right - 6} y={y - 6} textAnchor="end" fontSize="12" fontWeight="700" fill="var(--accent-amber-ink)">≥ {minQuality}</text>
+                    </g>
+                  );
+                })()}
                 {paretoPoints.length > 1 && (
                   <polyline points={paretoPoints.map((p) => `${scaleX(p.metrics!.speed)},${scaleY(p.metrics!.quality)}`).join(" ")} stroke={THEME.purple} strokeWidth="2" strokeDasharray="5 4" fill="none" />
                 )}
@@ -172,15 +283,18 @@ export function ComparisonLabPage() {
                   const name = frameworkName(item.framework_id);
                   const isWinner = top?.framework_id === item.framework_id;
                   const isEligible = eligibleIds.has(item.framework_id);
+                  // Kalitesi barajın altında kalan adaylar soluk gösterilir (API yanıtını beklemeden).
+                  const belowThreshold = item.metrics!.quality < minQuality;
                   const cx = scaleX(item.metrics!.speed);
                   const cy = scaleY(item.metrics!.quality);
-                  const dotColor = isWinner ? THEME.cyan : isEligible ? THEME.blue : "var(--text-muted)";
+                  const dotColor = belowThreshold ? "var(--text-muted)" : isWinner ? THEME.cyan : isEligible ? THEME.blue : "var(--text-muted)";
                   return (
                     <g
                       key={item.id}
                       className="arena-pareto-point"
                       role="button"
                       tabIndex={0}
+                      opacity={belowThreshold ? 0.35 : 1}
                       aria-label={`${name}, ${t("kalite")} ${item.metrics!.quality}, ${t("hız")} ${item.metrics!.speed}`}
                       aria-pressed={item.id === selectedId}
                       onClick={() => setSelectedId(item.id)}
@@ -205,6 +319,7 @@ export function ComparisonLabPage() {
               <div className="arena-pareto-legend">
                 <span style={{ color: THEME.purple }}>{t("┄ Pareto sınırı")}</span>
                 <span style={{ color: "var(--accent-amber-ink)" }}>{t("┄ Kalite eşiği · ")}{minQuality}</span>
+                <span style={{ color: "var(--text-muted)" }}>{t("◌ Baraj altı")}</span>
                 {top && <span style={{ color: THEME.cyan }}>{t("◎ Lider · ")}{frameworkName(top.framework_id)}</span>}
               </div>
             </div>
@@ -231,7 +346,7 @@ export function ComparisonLabPage() {
                   <div>
                     <h3 className="arena-card-title">{t("Ölçülen Çalıştırma")}</h3>
                     <KVRow label={t("Model")} value={modelId || experiment?.model_snapshot || "—"} />
-                    <KVRow label={t("Token (ledger)")} value={selected.usage ? `${selected.usage.total_tokens.toLocaleString(locale)}${selected.usage.exact === false ? " (~)" : ""}` : "—"} />
+                    <KVRow label={t("Token (ledger)")} value={selected.usage ? `${selected.usage.total_tokens.toLocaleString(locale)}${selected.usage.exact === false ? " (~)" : ""}${selected.usage.source ? ` · ${t(USAGE_SOURCE_LABEL[selected.usage.source] ?? "")}` : ""}` : "—"} />
                     <KVRow label={t("Süre (ort.)")} value={selected.duration_ms === undefined ? "—" : `${selected.duration_ms.toFixed(2)} ms`} />
                     <KVRow label={t("Tekrar")} value={`${selected.progress.repetitions_done} / ${selected.progress.repetitions_total}`} />
                     <KVRow label={t("Ajan sayısı")} value={selected.telemetry.agents.length} />
@@ -275,12 +390,12 @@ export function ComparisonLabPage() {
         <div className="arena-pareto-sidebar">
           <section className="arena-card">
             <div className="arena-card-header"><h2 className="arena-card-title">{t("Optimizasyon Ağırlıkları")}</h2></div>
-            <div style={{ padding: 18 }}>
+            <div style={{ padding: "12px 14px" }}>
               {METRIC_LABELS.map((label, idx) => {
                 const currentWeight = weights[idx] ?? 0;
                 return (
-                  <div key={label} style={{ marginBottom: 14 }}>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5 }}>
+                  <div key={label} style={{ marginBottom: 8 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, marginBottom: 3 }}>
                       <span style={{ color: THEME.muted }}>{t(label)}</span>
                       <b className="arena-mono" style={{ color: THEME.text }}>{totalW ? ((currentWeight / totalW) * 100).toFixed(0) : 0}%</b>
                     </div>
@@ -295,44 +410,44 @@ export function ComparisonLabPage() {
                         next[idx] = Number(e.target.value);
                         setWeights(next);
                       }}
-                      style={{ width: "100%", accentColor: THEME.cyan }}
+                      style={{ width: "100%", height: 18, accentColor: THEME.cyan }}
                     />
                   </div>
                 );
               })}
-              <div style={{ marginBottom: 16, borderTop: `1px solid ${THEME.line}`, paddingTop: 14 }}>
-                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, marginBottom: 5 }}>
+              <div style={{ marginTop: 10, marginBottom: 10, borderTop: `1px solid ${THEME.line}`, paddingTop: 10 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", fontSize: 11.5, marginBottom: 3 }}>
                   <span style={{ color: THEME.muted }}>{t("Asgari Kalite Barajı")}</span>
                   <b className="arena-mono" style={{ color: "var(--accent-amber-ink)" }}>{minQuality} / 100</b>
                 </div>
-                <input type="range" min="0" max="100" aria-label={t("Asgari kalite barajı")} value={minQuality} onChange={(e) => setMinQuality(Number(e.target.value))} style={{ width: "100%", accentColor: "var(--accent-amber-ink)" }} />
+                <input type="range" min="0" max="100" aria-label={t("Asgari kalite barajı")} value={minQuality} onChange={(e) => setMinQuality(Number(e.target.value))} style={{ width: "100%", height: 18, accentColor: "var(--accent-amber-ink)" }} />
               </div>
-              <button onClick={() => { setWeights(DEFAULT_WEIGHTS); setMinQuality(DEFAULT_MIN_QUALITY); }} className="arena-btn" style={{ width: "100%" }}>{t("Ağırlıkları Sıfırla")}</button>
+              <button onClick={() => { setWeights(DEFAULT_WEIGHTS); setMinQuality(DEFAULT_MIN_QUALITY); }} className="arena-btn" style={{ width: "100%", padding: "6px 10px", fontSize: 12 }}>{t("Ağırlıkları Sıfırla")}</button>
             </div>
           </section>
 
           <section className="arena-card">
             <div className="arena-card-header"><h2 className="arena-card-title">{t("Öneri Kürsüsü")}</h2></div>
-            <div style={{ padding: 18 }}>
+            <div style={{ padding: "12px 14px" }}>
               {top && topCandidate ? (
                 <div>
-                  <div className="arena-eyebrow" style={{ marginBottom: 3 }}>{t("En Yüksek Ağırlıklı Eşleşme")}</div>
-                  <div style={{ fontSize: 22, fontWeight: 700, margin: "2px 0" }}>{frameworkName(top.framework_id)}</div>
-                  <div className="arena-mono" style={{ fontSize: 34, fontWeight: 700, letterSpacing: "-0.04em", color: THEME.cyan }}>
-                    {top.total_score.toFixed(1)}<span style={{ fontSize: 14, color: THEME.muted, fontWeight: 400 }}> / 100</span>
+                  <div className="arena-eyebrow" style={{ marginBottom: 2 }}>{t("En Yüksek Ağırlıklı Eşleşme")}</div>
+                  <div style={{ fontSize: 18, fontWeight: 700, margin: "2px 0" }}>{frameworkName(top.framework_id)}</div>
+                  <div className="arena-mono" style={{ fontSize: 26, fontWeight: 700, letterSpacing: "-0.04em", color: THEME.cyan }}>
+                    {top.total_score.toFixed(1)}<span style={{ fontSize: 13, color: THEME.muted, fontWeight: 400 }}> / 100</span>
                   </div>
-                  <p style={{ fontSize: 12, color: THEME.muted, margin: "6px 0 14px", lineHeight: 1.45 }}>
+                  <p style={{ fontSize: 11.5, color: THEME.muted, margin: "4px 0 10px", lineHeight: 1.45 }}>
                     {t("Hard gate'leri (şema, F1) ve asgari kalite barajını geçen en yüksek puanlı aday.")}
                   </p>
                   {METRIC_LABELS.map((label, i) => (
                     <KVRow key={label} label={t(label)} value={`${top.breakdown[(["quality", "speed", "token", "reliability"] as const)[i]!]} / 100`} />
                   ))}
-                  <Link to="/library-exporter" state={{ experimentId: expId, candidateId: topCandidate.id }} className="arena-btn arena-btn-primary" style={{ width: "100%", marginTop: 16 }}>
+                  <Link to="/library-exporter" state={{ experimentId: expId, candidateId: topCandidate.id }} className="arena-btn arena-btn-primary" style={{ width: "100%", marginTop: 10 }}>
                     {t("Kazananı Bağımsız Proje Olarak Dışa Aktar →")}
                   </Link>
                 </div>
               ) : (
-                <p style={{ fontSize: 12.5, color: THEME.muted }}>
+                <p style={{ fontSize: 12, color: THEME.muted }}>
                   {ranking?.status === "NO_ELIGIBLE_CANDIDATES"
                     ? t("Hiçbir framework hard kabul kriterlerini ve kalite barajını birlikte geçemedi. Kazanan seçilmedi.")
                     : totalW ? t("Sıralama için ölçülmüş sonuç bekleniyor.") : t("En az bir ağırlık sıfırdan büyük olmalı.")}
@@ -352,15 +467,30 @@ export function ComparisonLabPage() {
           <table className="arena-table">
             <thead>
               <tr>
-                <th style={{ width: 45 }}>{t("Sıra")}</th><th>Framework</th><th>{t("Kompozit Skor")}</th><th>{t("Kalite")}</th><th>{t("Hız")}</th><th>Token</th><th>{t("Güvenilirlik")}</th>
+                <th style={{ width: 64, whiteSpace: "nowrap" }}>{t("Sıra")}</th><th>Framework</th><th>{t("Kompozit Skor")}</th><th>{t("Kalite")}</th><th>{t("Hız")}</th><th>Token</th><th>{t("Güvenilirlik")}</th>
               </tr>
             </thead>
             <tbody>
               {ranked.map((fw, idx) => {
                 const isHighlight = idx === 0;
+                // Baraj altı aday (API güncellenmeden önce de) satırda soluk görünür.
+                const cand = byFw[fw.framework_id];
+                const belowThreshold = Boolean(cand?.metrics && cand.metrics.quality < minQuality);
                 const values = [fw.breakdown.quality, fw.breakdown.speed, fw.breakdown.token, fw.breakdown.reliability];
                 return (
-                  <tr key={fw.candidate_id} style={{ backgroundColor: isHighlight ? "var(--accent-cyan-soft)" : "transparent", cursor: "pointer" }} onClick={() => setSelectedId(fw.candidate_id)}>
+                  <tr
+                    key={fw.candidate_id}
+                    style={{ backgroundColor: isHighlight ? "var(--accent-cyan-soft)" : "transparent", cursor: "pointer", opacity: belowThreshold ? 0.45 : 1 }}
+                    tabIndex={0}
+                    aria-pressed={selectedId === fw.candidate_id}
+                    onClick={() => setSelectedId(fw.candidate_id)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        setSelectedId(fw.candidate_id);
+                      }
+                    }}
+                  >
                     <td className="arena-mono" style={{ color: isHighlight ? THEME.cyan : THEME.muted, fontWeight: 700 }}>#{idx + 1}</td>
                     <td style={{ fontWeight: 600 }}>{frameworkName(fw.framework_id)}</td>
                     <td className="arena-mono" style={{ fontWeight: 700, color: isHighlight ? THEME.cyan : THEME.text }}>{fw.total_score.toFixed(1)}</td>
@@ -375,16 +505,37 @@ export function ComparisonLabPage() {
                   </tr>
                 );
               })}
-              {measured.filter((c) => !eligibleIds.has(c.framework_id)).map((c) => (
-                <tr key={c.id} style={{ opacity: 0.6, cursor: "pointer" }} onClick={() => setSelectedId(c.id)}>
+              {/* E3: Elenenler — yalnız API sıralaması yüklüyken; gerekçeler backend listelerinden. */}
+              {eliminated && eliminated.length > 0 && (
+                <tr>
+                  <td colSpan={7} style={{ padding: "10px 8px 4px", fontSize: 11, fontWeight: 700, color: THEME.muted, textTransform: "uppercase", letterSpacing: "0.07em", borderBottom: `1px solid ${THEME.lineSubtle}` }}>
+                    {t("Elenenler")}
+                  </td>
+                </tr>
+              )}
+              {(eliminated ?? []).map((row) => (
+                <tr
+                  key={row.key}
+                  style={{ opacity: 0.6, cursor: row.candidateId ? "pointer" : "default" }}
+                  tabIndex={row.candidateId ? 0 : undefined}
+                  aria-pressed={Boolean(row.candidateId && row.candidateId === selectedId)}
+                  onClick={() => row.candidateId && setSelectedId(row.candidateId)}
+                  onKeyDown={(event) => {
+                    if (row.candidateId && (event.key === "Enter" || event.key === " ")) {
+                      event.preventDefault();
+                      setSelectedId(row.candidateId);
+                    }
+                  }}
+                >
                   <td className="arena-mono">—</td>
-                  <td style={{ fontWeight: 600 }}>{frameworkName(c.framework_id)}</td>
-                  <td colSpan={5} style={{ color: THEME.red }}>
-                    {t("ELENDİ · ")}{!c.evaluation!.eligible ? `${t("Hard gate: F1 ")}${c.evaluation!.conflict_f1.toFixed(2)} < ${c.evaluation!.threshold.toFixed(2)}` : `${t("Kalite ")}${c.metrics!.quality} < ${minQuality}`}
+                  <td style={{ fontWeight: 600 }}>{frameworkName(row.fid)}</td>
+                  <td colSpan={5} style={{ color: row.unmeasured ? THEME.muted : THEME.red }}>
+                    {row.reason}
                   </td>
                 </tr>
               ))}
               {!measured.length && <tr><td colSpan={7} style={{ color: THEME.muted }}>{t("Ölçülmüş sonuç yok.")}</td></tr>}
+              {measured.length > 0 && !ranking && <tr><td colSpan={7} style={{ color: THEME.muted }}>{t("Sıralama hesaplanıyor…")}</td></tr>}
             </tbody>
           </table>
         </div>

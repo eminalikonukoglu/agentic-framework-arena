@@ -2,16 +2,21 @@ id: mastra
 upstream: https://github.com/mastra-ai/mastra
 runtime: typescript
 package: "@mastra/core"
-release_version: "0.1.0"
+release_version: "1.86.0"
 image_digest: "sha256:c8d9e0f1a2b34c5d6e7f8a9b0c1d2e3f4a5b6c7d"
 lockfile_sha256: "2109876543abcdef0123456789abcdef01234567"
-docs_revision: "v0.1.0"
+docs_revision: "v1.86.0"
 worker_protocol: 1
+# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
+# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
+# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
+simulation: reference-worker
+implementation: embedded-sim
 capabilities:
-  tool_calling: verified
-  streaming: verified
-  typescript_workflows: verified
-  gateway_compatibility: verified
+  tool_calling: declared
+  streaming: declared
+  typescript_workflows: declared
+  gateway_compatibility: declared
 security:
   sbom_ref: artifacts/sbom/mastra.json
   scan_status: passed

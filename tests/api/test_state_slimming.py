@@ -167,6 +167,25 @@ def test_rerun_after_terminal_hydrates_candidates(persistent_client):
     assert set(fresh) == set(cids)
 
 
+def _wait_disk_state(state_file, predicate, timeout: float = 15.0) -> dict:
+    """[10-03] Sabit sleep yerine durum-bazlı bekleme: debounced sweeper'ın adaptif
+    gecikmesi (log'da 2.3 sn'ye kadar görüldü) flaky kırılmaların kök nedeniydi."""
+    import json as _json
+
+    deadline = time.time() + timeout
+    last: dict = {}
+    while time.time() < deadline:
+        try:
+            last = _json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            time.sleep(0.1)
+            continue
+        if predicate(last):
+            return last
+        time.sleep(0.1)
+    raise AssertionError(f"disk state {timeout} sn'de beklenen hâle gelmedi; son snapshot anahtarları: {sorted(last)}")
+
+
 def test_state_file_payload_no_longer_caries_terminal_code(persistent_client):
     """The actual gate failure: the main state must not embed generated source of
     finished runs (candidate 'code' fields were ~87% of a 15 MB dump)."""
@@ -175,8 +194,11 @@ def test_state_file_payload_no_longer_caries_terminal_code(persistent_client):
     assert _run_to_terminal(client, exp["id"]) == "completed"
     _await_offloaded(client, exp["id"])
     client.get("/healthz")  # trigger a save cycle
-    time.sleep(1.5)  # debounced sweeper flush
-    on_disk = json.loads((tmp_path / "arena_state.json").read_text(encoding="utf-8"))
+    on_disk = _wait_disk_state(
+        tmp_path / "arena_state.json",
+        lambda data: data.get("experiments", {}).get(exp["id"], {}).get("candidates_offloaded") is True
+        and all(cid not in data.get("candidates", {}) for cid in exp["candidates"]),
+    )
     for cid in exp["candidates"]:
         assert cid not in on_disk["candidates"]
     assert on_disk["experiments"][exp["id"]]["candidates_offloaded"] is True

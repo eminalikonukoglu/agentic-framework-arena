@@ -1,5 +1,12 @@
 // Bu dosya alt ajanlar tarafından doldurulur.
 export const DICT_TASK_PIPELINE: Record<string, string> = {
+  // Akış kimliği (her görev akışına zorunlu UUID)
+  "Akış ID": "Flow ID",
+  "Akış ID kopyalandı.": "Flow ID copied.",
+  // Kapsamlı demo görevi (tuzaklı sözleşme denetimi)
+  "Kapsamlı Demo Görevi": "Comprehensive Demo Task",
+  "Kapsamlı demo yüklendi": "Comprehensive demo loaded",
+  "Tuzaklı, 6 dokümanlık sözleşme denetimi: framework'leri tüm metriklerde ayıran zor benchmark.": "Trap-laden six-document contract audit: a hard benchmark that separates frameworks on every metric.",
   // PageHeader
   "AŞAMA 2 · GÖREV VE PİPELINE STÜDYOSU": "STAGE 2 · TASK AND PIPELINE STUDIO",
   "Görev Tanımı ve Akış Tasarımı": "Task Definition and Flow Design",
@@ -13,6 +20,8 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "Framework Arena'ya ne yaptırmak istiyorsunuz?": "What should Framework Arena do?",
   "Promptu Gönder ve Akış Oluştur": "Submit Prompt and Create Flow",
   "Akışa Göre Soruları Oluştur": "Generate Questions from Flow",
+  "Pipeline'a geçmek için 10 netleştirme sorusunun tamamına cevap ver (boş 'Diğer' de olur).": "Answer all 10 clarifying questions before moving to the pipeline (an empty 'Other' also counts).",
+  "Görev veya akış değişti; önce 'Akışa Göre Soruları Oluştur' ile soruları güncelle.": "The task or flow changed; update the questions first with 'Generate Questions from Flow'.",
   // Sample objectives (module-scope data, wrapped at render site)
   "Sözleşmeleri analiz et, teslim tarihi ve bütçe çelişkilerini bul ve kanıtlı rapor üret.": "Analyze contracts, find delivery date and budget conflicts, and produce an evidence-backed report.",
   "Kaynak kod deposunu incele, gizli anahtar ve SQL enjeksiyon açıklarını CVE referanslarıyla raporla.": "Inspect the source code repository and report secret key and SQL injection vulnerabilities with CVE references.",
@@ -24,6 +33,8 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "3. Başarı Kriteri Tasarımı": "3. Success Criteria Design",
   // Scope step
   "Görevi Netleştir": "Clarify the Task",
+  "✎ Görev Metnini Düzenle": "✎ Edit Task Text",
+  "Vazgeç": "Cancel",
   "Görev veya akış değişti. Devam etmek için soruları güncelleyin.": "The task or flow changed. Refresh the questions to continue.",
   "Pipeline'ı Oluştur →": "Create Pipeline →",
   // Pipeline step
@@ -47,10 +58,9 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "örnek ve örnek başına": "samples and",
   "tekrar içerir.": "repetitions per sample.",
   "← Akışa Dön": "← Back to Flow",
-  "Kriterler Onaylandı": "Criteria Approved",
-  "Kriterleri Onayla": "Approve Criteria",
+  "Kriterleri Onayla ve Arenayı Başlat": "Approve Criteria and Launch Arena",
+  "Onayla ve Arenayı Başlat →": "Approve and Launch Arena →",
   "Başlatılıyor…": "Launching…",
-  "▶ Arenayı Başlat": "▶ Launch Arena",
   // Errors and defaults
   "Tasarım isteği tamamlanamadı.": "The design request could not be completed.",
   "Görev tasarımı API’sine bağlanılamadı.": "Could not connect to the task design API.",
@@ -61,6 +71,9 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "Geçmiş taslaklar": "Past drafts",
   "kaldığın yerden devam et": "pick up where you left off",
   "Yükle": "Load",
+  "Sil": "Delete",
+  "Bu taslağı geçmişten sil (görev tamamlandıysa artık gerekmiyor).": "Delete this draft from history (no longer needed once the task is done).",
+  "Taslak geçmişten silindi.": "Draft deleted from history.",
   "Pipeline": "Pipeline",
   "Görev veya akış değişti; önce ": "The task or flow changed; first ",
   "Pipeline Oluşturmaya Geç →": "Go to Pipeline Creation →",
@@ -81,10 +94,7 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "Gerçek model çağrısı yapılıyor; büyük görevlerde 1-2 dakika sürebilir. Bu adım tamamlanmadan sonraki adım açılmaz — sayfayı kapatırsan bile kayıt tutulur.": "A real model call is in progress; large tasks may take 1-2 minutes. The next step stays locked until this completes — your record is kept even if you close the page.",
   "Kriter soruları hazırlanıyor — gerçek model çağrısı yapılıyor, bu adım tamamlanınca açılacak.": "Preparing criteria questions — a real model call is in progress; this step unlocks when it completes.",
   "Kod İskeleti — Tam Görünüm": "Code Skeleton — Full View",
-  "Önce 10 kriter sorusunun tamamını yanıtla (boş ": "First answer all 10 criteria questions (empty ",
-  "Kriterler onaylandı — şimdi framework": "Criteria approved — now the framework",
-  "Kriterler hazır — ": "Criteria ready — ",
-  "Kriterleri Onayla →": "Approve Criteria →",
+  "Önce 10 kriter sorusunun tamamını yanıtla (boş 'Diğer' de olur).": "First answer all 10 criteria questions (an empty 'Other' counts too).",
   "Çalıştırılacak framework": "Frameworks to run",
   "Başlatmak için en az bir framework seçin.": "Select at least one framework to start.",
   "Deney hazırlanıyor…": "Preparing the experiment…",
@@ -96,4 +106,17 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "Sığdır": "Fit",
   "Gerçek Boyut": "Actual Size",
   "Blok limiti: akışta en fazla 16 blok olabilir": "Block limit: a flow can hold at most 16 blocks",
+  // B6: kapsam uyarı bandındaki çalışan düğme + tasarım yanıtı doğrulaması
+  "Soruları Güncelle": "Refresh Questions",
+  "Model yanıtı soru listesi içermedi.": "The model response did not include a question list.",
+  "Tasarım isteği zaman aşımına uğradı.": "The design request timed out.",
+  // B4: çözümlenemeyen/aralık dışındaki sayısal alanlar için amber gerekçeler
+  "Kabul eşiği yüzde olmalı: 0'dan büyük, 100'den küçük eşit bir sayı yazın (örn. %90).": "The acceptance threshold must be a percent: enter a number greater than 0 and at most 100 (e.g. 90%).",
+  "Test örneği sayısı 0'dan büyük bir tam sayı olmalı.": "The test sample count must be a whole number greater than 0.",
+  "Tekrar sayısı 0'dan büyük bir tam sayı olmalı.": "The repetition count must be a whole number greater than 0.",
+  // B5: yeniden başlatma (resume) akışı ve aşama önekli hata yardımcısı
+  "Deney kaydı kontrol ediliyor…": "Checking the experiment record…",
+  "Hatanın başındaki aşama, başlatmanın hangi adımında takıldığını gösterir; yeniden denediğinizde tamamlanan adımlar tekrar istenmez.": "The stage at the start of the error shows which launch step got stuck; when you retry, the completed steps are not asked again.",
+  // B1: bozuk geçmiş kaydı geri yükleme uyarısı
+  "Taslak yüklenemedi — kayıt bozuk.": "Draft could not be loaded — the record is corrupted.",
 };

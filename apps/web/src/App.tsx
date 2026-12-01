@@ -4,28 +4,31 @@ import { THEME } from "./data/mockData";
 import { useI18n } from "./i18n";
 import { useTheme } from "./theme";
 import { DashboardPage } from "./pages/DashboardPage";
-import { FrameworkHubPage } from "./pages/FrameworkHubPage";
 import { TaskPipelinePage } from "./pages/TaskPipelinePage";
 import { ExecutionArenaPage } from "./pages/ExecutionArenaPage";
 import { ComparisonLabPage } from "./pages/ComparisonLabPage";
-import { DevelopmentStudioPage } from "./pages/DevelopmentStudioPage";
 import { LibraryExporterPage } from "./pages/LibraryExporterPage";
+import { ToastHost } from "./components/Toast";
 
 // ---- Sidebar phase/level config ----
-const NAV_PHASES = [
+// Not: Renkler burada ÇÖZÜLMEZ (THEME.blue gibi) — modül yüklenirken yakalanan
+// renk tema değişince bayat kalır. Bunun yerine palet anahtarı (tone) tutulur ve
+// render anında THEME[tone] ile güncel paletten okunur.
+type PhaseTone = "blue" | "cyan" | "green" | "purple";
+
+const NAV_PHASES: { phase: number; label: string; tone: PhaseTone; items: { path: string; label: string; icon: string }[] }[] = [
   {
     phase: 1,
     label: "Keşif",
-    color: THEME.blue,
+    tone: "blue",
     items: [
       { path: "/", label: "Genel Bakış", icon: "⌂" },
-      { path: "/framework-hub", label: "Framework Matrisi", icon: "⊞" },
     ],
   },
   {
     phase: 2,
     label: "Görev Tasarımı",
-    color: THEME.cyan,
+    tone: "cyan",
     items: [
       { path: "/task-pipeline", label: "Görev ve Pipeline Stüdyosu", icon: "✎" },
     ],
@@ -33,16 +36,15 @@ const NAV_PHASES = [
   {
     phase: 3,
     label: "Analiz",
-    color: THEME.green,
+    tone: "green",
     items: [
       { path: "/execution-arena", label: "Çalıştırma Arenası", icon: "▶" },
-      { path: "/development-studio", label: "Geliştirme Stüdyosu", icon: "⚙" },
     ],
   },
   {
     phase: 4,
     label: "Karar",
-    color: THEME.purple,
+    tone: "purple",
     items: [
       { path: "/comparison-lab", label: "Karşılaştırma ve Öneri", icon: "◈" },
       { path: "/library-exporter", label: "Dışa Aktarım", icon: "⤓" },
@@ -128,7 +130,7 @@ export default function App() {
                       width: 16,
                       height: 16,
                       borderRadius: "50%",
-                      backgroundColor: activePhase >= ph.phase ? ph.color : THEME.line,
+                      backgroundColor: activePhase >= ph.phase ? THEME[ph.tone] : THEME.line,
                       color: activePhase >= ph.phase ? "var(--bg-shell)" : THEME.muted,
                       display: "inline-flex",
                       alignItems: "center",
@@ -144,7 +146,7 @@ export default function App() {
                     className="arena-nav-group-label"
                     style={{
                       padding: 0,
-                      color: activePhase >= ph.phase ? ph.color : THEME.muted,
+                      color: activePhase >= ph.phase ? THEME[ph.tone] : THEME.muted,
                     }}
                   >
                     {t(ph.label)}
@@ -162,7 +164,7 @@ export default function App() {
                         className={`arena-nav-link ${isActive ? "active" : ""}`}
                         style={
                           isActive
-                            ? { borderLeftColor: ph.color, color: ph.color }
+                            ? { borderLeftColor: THEME[ph.tone], color: THEME[ph.tone] }
                             : {}
                         }
                       >
@@ -198,7 +200,7 @@ export default function App() {
                   className="arena-phase-step"
                   data-reached={activePhase >= phase.phase}
                   aria-current={activePhase === phase.phase ? "step" : undefined}
-                  style={{ color: activePhase >= phase.phase ? phase.color : THEME.muted }}
+                  style={{ color: activePhase >= phase.phase ? THEME[phase.tone] : THEME.muted }}
                 >
                   <span className="arena-phase-number">{phase.phase}</span>
                   <span>{t(phase.label)}</span>
@@ -207,6 +209,37 @@ export default function App() {
             </nav>
 
             <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+              {/* API sağlık göstergesi: canlı healthz yoklamasından beslenir, her sayfada üst çubukta görünür. */}
+              <span
+                role="status"
+                title={apiUp === null ? t("denetleniyor…") : apiUp ? t("API çalışıyor") : t("API yanıt vermiyor")}
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: 6,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  color: apiUp === false ? THEME.red : apiUp === true ? THEME.green : THEME.muted,
+                  backgroundColor: THEME.panelAlt,
+                  border: `1px solid ${THEME.line}`,
+                  borderRadius: 999,
+                  padding: "4px 10px",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: "50%",
+                    flexShrink: 0,
+                    backgroundColor: apiUp === true ? THEME.green : apiUp === false ? THEME.red : THEME.line,
+                  }}
+                />
+                API {apiUp === null ? t("denetleniyor…") : apiUp ? t("çalışıyor") : t("yanıt vermiyor")}
+              </span>
+
               <button
                 type="button"
                 className="arena-icon-btn"
@@ -233,19 +266,23 @@ export default function App() {
           <main className="arena-content">
             <Routes>
               <Route path="/" element={<DashboardPage />} />
-              <Route path="/framework-hub" element={<FrameworkHubPage />} />
+              {/* Framework Matrisi Genel Bakış ile birleşti; eski bağlantılar/arşivler bozulmasın. */}
+              <Route path="/framework-hub" element={<Navigate to="/" replace />} />
               <Route path="/task-pipeline" element={<TaskPipelinePage />} />
               <Route path="/execution-arena" element={<ExecutionArenaPage />} />
               <Route path="/telemetry-center" element={<Navigate to="/execution-arena" replace />} />
-              <Route path="/evaluation-center" element={<Navigate to="/development-studio" replace />} />
+              {/* Geliştirme Stüdyosu kaldırıldı: doğrulama Framework Matrisine taşındı; eski yollar Genel Bakış'a düşer. */}
+              <Route path="/evaluation-center" element={<Navigate to="/" replace />} />
               <Route path="/comparison-lab" element={<ComparisonLabPage />} />
-              <Route path="/development-studio" element={<DevelopmentStudioPage />} />
+              <Route path="/development-studio" element={<Navigate to="/" replace />} />
               <Route path="/library-exporter" element={<LibraryExporterPage />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </main>
         </div>
       </div>
+      {/* Global popup bildirim (toast) katmanı — tüm sayfalarda ortak. */}
+      <ToastHost />
     </div>
   );
 }

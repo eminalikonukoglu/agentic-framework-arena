@@ -1,6 +1,16 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { THEME } from "../data/mockData";
+import { useI18n } from "../i18n";
+
+// İletişim kutusu içindeki odaklanabilir öğeleri Belge sırasına göre toplar (basit Tab döngüleyicisi için).
+function collectFocusable(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  );
+}
 
 export function Modal({
   title,
@@ -13,10 +23,48 @@ export function Modal({
   children: React.ReactNode;
   wide?: boolean;
 }) {
+  const { t } = useI18n();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  // Odak tuzağı: mount'ta ilk odaklanabilir öğeye odak verilir; kapanışta tetikleyiciye (önceki
+  // odak sahibine) geri dönülür. Böylece klavye kullanıcısı arka planda "kaybolmaz".
+  useEffect(() => {
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const container = dialogRef.current;
+    const focusables = container ? collectFocusable(container) : [];
+    if (focusables.length > 0) focusables[0]!.focus();
+    else container?.focus();
+    return () => {
+      previous?.focus();
+    };
+  }, []);
   // Portalla <body>'ye taşınır: üst elementlerin stacking/konum etkisinden bağımsız.
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") {
+        onClose();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      // Basit Tab döngüleyici: odak iletişim kutusunun ilk/son öğesi arasında sarmalanır.
+      const container = dialogRef.current;
+      if (!container) return;
+      const focusables = collectFocusable(container);
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || !container.contains(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", handler);
     const previousOverflow = document.body.style.overflow;
@@ -28,14 +76,22 @@ export function Modal({
   }, [onClose]);
   return createPortal(
     <div className="arena-modal-backdrop" onClick={onClose}>
-      <div className={`arena-modal${wide ? " arena-modal-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className={`arena-modal${wide ? " arena-modal-wide" : ""}`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+        onClick={(event) => event.stopPropagation()}
+      >
         <header className="arena-modal-head">
           <h3>{title}</h3>
-          <button type="button" className="arena-btn" onClick={onClose} aria-label="Kapat">×</button>
+          <button type="button" className="arena-btn" onClick={onClose} aria-label={t("Kapat")}>×</button>
         </header>
         <div className="arena-modal-body">{children}</div>
         <footer className="arena-modal-foot">
-          <button type="button" className="arena-btn arena-btn-primary" onClick={onClose}>Kapat (Esc)</button>
+          <button type="button" className="arena-btn arena-btn-primary" onClick={onClose}>{t("Kapat (Esc)")}</button>
         </footer>
       </div>
     </div>,
@@ -52,6 +108,7 @@ const GENERATION_STEPS = [
 
 /** Step-by-step visible progress while the LLM prepares the draft (no dead waiting). */
 export function GenerationProgress({ visible, note }: { visible: boolean; note?: string }) {
+  const { t } = useI18n();
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!visible) return;
@@ -61,17 +118,17 @@ export function GenerationProgress({ visible, note }: { visible: boolean; note?:
   if (!visible) return null;
   return (
     <section className="arena-card arena-card-pad arena-progress" role="status">
-      <h2 className="arena-card-title">AI taslağı hazırlıyor…</h2>
+      <h2 className="arena-card-title">{t("AI taslağı hazırlanıyor…")}</h2>
       <ol className="arena-progress-steps">
         {GENERATION_STEPS.map((label, index) => {
           // Tek yönlü ilerleme: son adımda kalır, başa sarmaz (yanıltıcı olmasın diye)
           const activeIndex = Math.min(GENERATION_STEPS.length - 1, tick);
           const state = index < activeIndex ? "done" : index === activeIndex ? "active" : "wait";
-          return <li key={label} className="arena-progress-step" data-state={state}>{label}</li>;
+          return <li key={label} className="arena-progress-step" data-state={state}>{t(label)}</li>;
         })}
       </ol>
       <p style={{ fontSize: 12, color: THEME.muted, margin: "10px 0 0" }}>
-        {note ?? "Bu işlem gerçek bir model çağrısı içerir; büyük görevlerde 1-2 dakika sürebilir. Sayfayı kapatmadığın sürece işlem devam eder."}
+        {note ?? t("Bu işlem gerçek bir model çağrısı içerir; büyük görevlerde 1-2 dakika sürebilir. Sayfayı kapatmadığın sürece işlem devam eder.")}
       </p>
     </section>
   );

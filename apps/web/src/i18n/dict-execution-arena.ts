@@ -39,7 +39,16 @@ export const DICT_EXECUTION_ARENA: Record<string, string> = {
 
   // Selected framework detail
   "· Yerel Akış": "· Local Flow",
-  "İptal": "Cancelled",
+  "GEÇTİ": "PASSED",
+  "KALDI": "FAILED",
+  "Önbellek okuması (ledger)": "Cache read (ledger)",
+  "Kullanım kaynağı": "Usage source",
+  "Sağlayıcı raporu (tam)": "Provider-reported (exact)",
+  "BPE türetilmiş": "BPE-derived",
+  "Mock ölçümü": "Mock measurement",
+  "Tahminî": "Estimated",
+  "Karışık": "Mixed",
+  "Kayıt yok": "No record",
   "İşleniyor": "Running",
   "Sırada": "Queued",
   "çalışma akışı": "run flow",
@@ -117,4 +126,11 @@ export const DICT_EXECUTION_ARENA: Record<string, string> = {
   "Model": "Model",
   "TEST": "TEST",
   "Framework": "Framework",
+
+  // REV-3 E4: simülasyon şeffaflığı + bayat/silinmiş deney boş durumu
+  "Bu koşular referans işçi simülasyonuyla yürütülür; gerçek SDK entegrasyonu ADR-004 kapsamındadır.":
+    "These runs are executed with a reference-worker simulation; real SDK integration is covered by ADR-004.",
+  "Bu deney listede bulunamadı": "This experiment was not found in the list",
+  "Deney silinmiş veya kalıcı arşive taşınmış olabilir. Aşağıdaki seçiciden başka bir deney seçin.":
+    "The experiment may have been deleted or moved to the terminal archive. Pick another experiment from the selector below.",
 };

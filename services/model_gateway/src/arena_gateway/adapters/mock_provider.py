@@ -47,8 +47,12 @@ class MockProvider:
         messages: list[dict[str, Any]],
         temperature: float = 0.2,
         max_tokens: int = 4096,
+        tools: list[dict[str, Any]] | None = None,
+        response_format: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Simulate a completion: conflict-audit steps get a deterministic analysis."""
+        """Simulate a completion: conflict-audit steps get a deterministic analysis.
+
+        ``tools``/``response_format`` interface parity içindir, mock'ta işlenmez."""
         user_content = str(messages[-1].get("content", "")) if messages else ""
         documents: list[str] = []
         try:

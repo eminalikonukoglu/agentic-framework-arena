@@ -17,8 +17,18 @@
       "type": "object",
       "additionalProperties": {
         "type": "string",
-        "enum": ["verified", "pending_provider_probe", "unsupported", "unknown"]
+        "enum": ["verified", "declared", "pending_provider_probe", "unsupported", "unknown"]
       }
+    },
+    "simulation": {
+      "type": "string",
+      "enum": ["reference-worker", "sdk-integration"],
+      "description": "REV-3 D3: koşu biçimi — reference-worker = yerleşik simülasyon; sdk-integration = gerçek SDK."
+    },
+    "implementation": {
+      "type": "string",
+      "enum": ["embedded-sim", "native-worker"],
+      "description": "REV-3 D3: işçi gerçekleştirimi — embedded-sim = platform-içi sim; native-worker = framework'ün kendi çalışanı."
     },
     "security": {
       "type": "object",

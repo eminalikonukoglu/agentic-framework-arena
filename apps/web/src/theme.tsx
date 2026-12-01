@@ -28,7 +28,9 @@ export const PALETTES: Record<ThemeName, Palette> = {
     line: "#3C4043",
     lineSubtle: "#303134",
     muted: "#9AA0A6",
-    subtle: "#80868B",
+    // E7: koyu paletin subtle (en soluk metin) tonu koyu zeminde kontrast için ≈#9AA0A6'ya yükseltildi
+    // (theme.css'teki --text-muted düzeltmesiyle aynı değer; açık paletin subtle'si olduğu gibi kalır).
+    subtle: "#9AA0A6",
     text: "#E8EAED",
     cyan: "#8AB4F8",
     blue: "#8AB4F8",
@@ -80,6 +82,27 @@ export function getPalette(): Palette {
   return PALETTES[currentTheme];
 }
 
+/**
+ * Temayı BELGEYE senkron uygular: modül değişkeni ile data-theme özniteliği,
+ * tema değişikliğinin tetiklediği render BAŞLAMADAN güncellenir. Böylece o
+ * render geçişi THEME getter'larında yeni paleti görür; eskiden olduğu gibi
+ * "bir kare bayat palet" boyanıp (koyu çerçeve + açık palet satırları = beyaz
+ * piller içinde okunmayan metinler) sonsuza kadar öyle kalması engellenir.
+ */
+function applyThemeDocument(t: ThemeName) {
+  currentTheme = t;
+  document.documentElement.dataset.theme = t;
+  try {
+    localStorage.setItem(STORAGE_KEY, t);
+  } catch {
+    /* yoksay */
+  }
+}
+
+// İlk boyamadan ÖNCE data-theme kurulu olsun: :root varsayılanları koyu palettir;
+// localStorage'da açık tema varsa ilk karede koyu çerçeve + açık içerik uyuşmazlığı (FOUC) olmasın.
+applyThemeDocument(currentTheme);
+
 interface ThemeContextValue {
   theme: ThemeName;
   setTheme: (t: ThemeName) => void;
@@ -95,21 +118,33 @@ const ThemeContext = createContext<ThemeContextValue>({
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeName>(() => currentTheme);
 
+  // Tema değişimi SENKRON uygulanır: setThemeState'in tetiklediği render
+  // başlamadan currentTheme + data-theme güncel olur; bayat palet karesi oluşmaz.
+  const setTheme = (t: ThemeName) => {
+    if (currentTheme !== t) applyThemeDocument(t);
+    else document.documentElement.dataset.theme = t;
+    setThemeState(t);
+  };
+
+  const toggleTheme = () => setTheme(theme === "dark" ? "light" : "dark");
+
+  // Başka bir sekmede tema değişirse bu sekmeyi de senkron tut.
   useEffect(() => {
-    currentTheme = theme;
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem(STORAGE_KEY, theme);
-    } catch {
-      /* yoksay */
-    }
-  }, [theme]);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === STORAGE_KEY && (e.newValue === "dark" || e.newValue === "light")) {
+        applyThemeDocument(e.newValue);
+        setThemeState(e.newValue);
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
-      setTheme: setThemeState,
-      toggleTheme: () => setThemeState((t) => (t === "dark" ? "light" : "dark")),
+      setTheme,
+      toggleTheme,
     }),
     [theme]
   );
