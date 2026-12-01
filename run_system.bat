@@ -91,17 +91,24 @@ echo [*] Waiting for API health (http://127.0.0.1:8080/healthz) ...
 set /a HEALTH_TRIES=0
 :wait_health
 set /a HEALTH_TRIES+=1
-if %HEALTH_TRIES% gtr 30 goto :health_failed
+if %HEALTH_TRIES% gtr 90 goto :health_failed
 timeout /t 2 /nobreak >nul
+if %HEALTH_TRIES% EQU 15 echo [*] ... 30 sn (heavy first-time imports; cold boot can take 1-3 min)
+if %HEALTH_TRIES% EQU 30 echo [*] ... 60 sn (still waiting)
+if %HEALTH_TRIES% EQU 45 echo [*] ... 90 sn (still waiting)
+if %HEALTH_TRIES% EQU 60 echo [*] ... 120 sn (still waiting; the supervisor keeps retrying on its own)
+if %HEALTH_TRIES% EQU 75 echo [*] ... 150 sn (still waiting)
 curl.exe -s -o NUL -w "%%{http_code}" http://127.0.0.1:8080/healthz | findstr "200" >nul
 if %ERRORLEVEL% neq 0 goto :wait_health
 goto :health_ok
 
 :health_failed
 echo.
-echo [ERROR] API 60 saniye icinde saglikli hale gelmedi. Teşhis icin:
+echo [ERROR] API 180 saniye icinde saglikli hale gelmedi. Teşhis icin:
 echo     logs\api.log        ^(API cikti izi^)
 echo     logs\supervisor.log ^(supervizor yeniden baslatma kayitlari^)
+echo [!] Not: ilk baslatmada agir importlar (fastapi, tiktoken) + antivirus taramasi
+echo     boot sureni 1-3 dakikaya cikarabilir; supervizor yine de API'yi ayakta tutar.
 echo [!] Tarayici acilmadi; "SYSTEM RUNNING" bildirimi YALANDIR ve artik basilmaz.
 pause
 exit /b 1
