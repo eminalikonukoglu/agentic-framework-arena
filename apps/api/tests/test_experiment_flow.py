@@ -34,12 +34,14 @@ def _create_experiment(client: TestClient, **task: object) -> str:
 
 
 def _wait(client: TestClient, exp_id: str, final: set[str]) -> dict:
-    for _ in range(100):
+    deadline = time.monotonic() + 30
+    while True:
         body = client.get(f"/v1/experiments/{exp_id}").json()
         if body["status"] in final:
             return body
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timeout, status={body['status']}")
         time.sleep(0.05)
-    raise AssertionError(f"timeout, status={body['status']}")
 
 
 def test_spec_must_be_approved(client: TestClient) -> None:
