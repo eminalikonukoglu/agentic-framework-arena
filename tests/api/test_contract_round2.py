@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import json
+import asyncio
+import time
+from threading import Event
 
 from fastapi.testclient import TestClient
 
@@ -23,39 +25,46 @@ def test_corrupt_state_file_is_backed_up_not_wiped(tmp_path, monkeypatch):
     # boş başlangıç sonrası ilk save, geçmişi "silmiş" olmaz (yedek kanıtlanmış oldu)
 
 
-def test_cancel_surfaces_cancelling_then_terminals(client, api):
+def test_cancel_surfaces_cancelling_then_terminals(client, api, monkeypatch):
     """F-37: cancel → immediate 'cancelling' status; second cancel idempotent;
     pause during the window → 409 CANCEL_PENDING; run still reaches 'cancelled'."""
     _project, _spec, exp = api.make_experiment()
-    client.post(f"/v1/experiments/{exp['id']}/build")
+    url = f"/v1/experiments/{exp['id']}"
+    state = client.app.state.arena_state
+    orchestrate = state._orchestrate
+    release = Event()
 
-    # cancel hızlı koşuyu yakalayamayabilir: önce pause ile durdur, sonra cancel
-    client.post(f"/v1/experiments/{exp['id']}/run")
-    pause = client.post(f"/v1/experiments/{exp['id']}/pause")
-    if pause.status_code == 200:  # ilk tekrar henüz bitmediyse pause yakalanır
-        first = client.post(f"/v1/experiments/{exp['id']}/cancel")
+    async def wait_then_orchestrate(exp_id: str) -> None:
+        assert await asyncio.to_thread(release.wait, 10)
+        await orchestrate(exp_id)
+
+    monkeypatch.setattr(state, "_orchestrate", wait_then_orchestrate)
+    try:
+        assert client.post(f"{url}/build").status_code == 202
+        assert client.post(f"{url}/run").status_code == 202
+        assert client.post(f"{url}/pause").status_code == 200
+        first = client.post(f"{url}/cancel")
         assert first.status_code == 200, first.text
-        body = client.get(f"/v1/experiments/{exp['id']}").json()
-        if body["status"] not in {"cancelled", "completed", "failed"}:
-            assert body["status"] == "cancelling", body["status"]
-            second = client.post(f"/v1/experiments/{exp['id']}/cancel")
-            assert second.status_code == 200  # idempotent: duplicate event yok
-            pause_during = client.post(f"/v1/experiments/{exp['id']}/pause")
-            if pause_during.status_code != 200:
-                assert pause_during.status_code == 409
-                assert pause_during.json()["code"] == "CANCEL_PENDING"
-        events = [e["type"] for e in body.get("events", [])]
-        assert events.count("experiment.cancelling") <= 1
-    # sonunda terminal duruma ulaşır (cancelled ya da kısa koşuysa completed)
-    import time
+        assert first.json()["status"] == "cancelling"
+        second = client.post(f"{url}/cancel")
+        assert second.status_code == 200, second.text
+        pause_during = client.post(f"{url}/pause")
+        assert pause_during.status_code == 409
+        assert pause_during.json()["code"] == "CANCEL_PENDING"
+        body = client.get(url).json()
+        assert body["status"] == "cancelling"
+        events = client.get(f"{url}/events").json()["events"]
+        assert [event["type"] for event in events].count("experiment.cancelling") == 1
+    finally:
+        release.set()
 
-    deadline = time.time() + 60
-    while time.time() < deadline:
-        status = client.get(f"/v1/experiments/{exp['id']}").json()["status"]
-        if status in {"completed", "cancelled", "failed"}:
-            break
-        time.sleep(0.2)
-    assert status in {"completed", "cancelled", "failed"}
+    deadline = time.monotonic() + 10
+    while True:
+        status = client.get(url).json()["status"]
+        if status in {"completed", "cancelled", "failed"} or time.monotonic() >= deadline:
+            assert status == "cancelled"
+            return
+        time.sleep(0.05)
 
 
 def test_unknown_route_uses_envelope(client):
