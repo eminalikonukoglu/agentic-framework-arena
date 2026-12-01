@@ -1,0 +1,19 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: google-adk
+display_name: Google ADK
+paradigm: hierarchical agents / workflow
+topology: a root SequentialAgent orchestrating specialised sub-agents, each owning one LLM step
+strengths:
+  - native hierarchical agent composition with clear ownership
+  - per-sub-agent instruction targeting keeps prompts small
+  - deterministic sequencing of specialised steps
+agent_names: [DocAuditSubAgent, ReportSubAgent]
+prompt_guidance: >
+  Express the pipeline as a root SequentialAgent with one sub-agent per LLM step. Give every
+  sub-agent a narrow instruction that matches its single responsibility, and pass forward only
+  the fields the next sub-agent needs. Keep the ADK flavour in event names (agent.step.*) while
+  staying inside the WorkerProtocol vocabulary.
+pitfalls:
+  - wide instructions that make sub-agents interchangeable
+  - skipping the root orchestrator and calling steps ad hoc

@@ -1,0 +1,18 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: smolagents
+display_name: Smolagents
+paradigm: code / tool-calling agent
+topology: a compact code-writing agent that plans, calls tools and writes the final answer in one loop
+strengths:
+  - minimal loop with maximum decision density
+  - code-as-action keeps orchestration explicit and debuggable
+  - low ceremony for single-purpose audit runs
+agent_names: [CodeActAuditor]
+prompt_guidance: >
+  Keep the loop tight: plan once, act via code/tool steps, verify, then finalise. Prefer a
+  single well-instructed agent over a committee. The system prompt carries the audit contract;
+  the loop's job is disciplined evidence collection, not ceremony.
+pitfalls:
+  - unconstrained tool loops that burn the call budget
+  - skipping verification before finalising the report

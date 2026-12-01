@@ -1,0 +1,19 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: mastra
+display_name: Mastra
+paradigm: agent / workflow (TypeScript)
+topology: typed workflow steps with suspend/resume semantics and an agent for LLM steps
+strengths:
+  - explicit step graph with typed inputs/outputs
+  - natural step-boundary instrumentation
+  - agent abstraction specialised by instructions
+agent_names: [MastraAuditStep, MastraReportStep]
+prompt_guidance: >
+  Shape the pipeline as discrete typed steps feeding an agent-backed step. Keep the step
+  boundaries identical to protocol.complete boundaries so latency attribution stays honest.
+  Even though Mastra is TypeScript-native, the worker file remains Python — model the idiom,
+  not the syntax.
+pitfalls:
+  - merging steps until boundaries disappear
+  - forgetting the Python runtime constraint of the worker harness

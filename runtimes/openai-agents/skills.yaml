@@ -1,0 +1,19 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: openai-agents
+display_name: OpenAI Agents SDK
+paradigm: agent loop / handoff
+topology: a primary agent with typed handoffs to specialist agents, each with its own instructions
+strengths:
+  - first-class handoff semantics between specialised agents
+  - instructions-per-agent isolation
+  - concise agent loop with explicit termination
+agent_names: [AuditLead, ConflictSpecialist, ReportWriter]
+prompt_guidance: >
+  Use a lead agent that owns the plan and hands off to specialists (e.g. a conflict specialist,
+  then a report writer). Encode the handoff intent in the agent names and keep each handoff a
+  single protocol.complete boundary. Reflect handoffs in event names so the graph view shows
+  the lead-specialist chain.
+pitfalls:
+  - one agent doing all roles (handoffs exist for a reason)
+  - vague instructions that force the model to guess its role

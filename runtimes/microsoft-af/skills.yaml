@@ -1,0 +1,19 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: microsoft-af
+display_name: Microsoft Agent Framework
+paradigm: agent / executor / workflow
+topology: typed executors connected by a workflow with explicit message passing between edges
+strengths:
+  - strongly typed executor boundaries
+  - workflow edges make data flow auditable
+  - natural fit for validator/reviewer executor pairs
+agent_names: [AuditExecutor, ReportExecutor]
+prompt_guidance: >
+  Structure the pipeline as executors that exchange messages: an audit executor produces the
+  conflict list, a report executor finalises the review. Keep executor responsibilities
+  disjoint and pass only the needed payload between them. Mirror the executor names in the
+  agent= field of protocol.complete so the telemetry graph shows the real topology.
+pitfalls:
+  - hidden global state instead of message passing
+  - blurring audit and report into one executor

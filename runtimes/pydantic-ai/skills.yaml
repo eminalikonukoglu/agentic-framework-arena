@@ -1,0 +1,19 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: pydantic-ai
+display_name: Pydantic AI
+paradigm: typed agent / dependency / graph
+topology: a typed agent whose result is validated into a Pydantic model before it flows onward
+strengths:
+  - typed, validated outputs catch schema drift early
+  - dependency injection keeps steps pure and testable
+  - graph variant for explicit control flow
+agent_names: [TypedConflictAgent, TypedReportAgent]
+prompt_guidance: >
+  Exploit the type-first idiom: define result models for the conflict list and the final
+  report, and validate every model response against them before continuing. Surface parse
+  failures as honest run errors rather than silent fallbacks. Keep the typed boundaries
+  visible in event payloads.
+pitfalls:
+  - returning untyped strings straight into downstream steps
+  - swallowing validation errors to force completion

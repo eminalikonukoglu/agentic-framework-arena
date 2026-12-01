@@ -1,0 +1,18 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: agno
+display_name: Agno
+paradigm: agent / team / workflow
+topology: an agent (or small team) with tools and instructions, orchestrated as workflow steps
+strengths:
+  - lightweight agent definitions with composable instructions
+  - team coordination when roles must collaborate
+  - fast step-level instrumentation
+agent_names: [AgnoAuditor, AgnoReporter]
+prompt_guidance: >
+  Express the pipeline as compact workflow steps around an Agno agent/team. Put framework
+  flavour into instruction composition (structured, explicit, short). Keep the step boundaries
+  aligned with protocol.complete so token accounting stays exact.
+pitfalls:
+  - over-orchestration with redundant steps
+  - instructions that duplicate the system prompt instead of specialising it

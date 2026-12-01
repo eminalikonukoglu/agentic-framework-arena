@@ -1,0 +1,19 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: crewai
+display_name: CrewAI
+paradigm: crew / role / task / flow
+topology: a crew of role-playing agents whose tasks run in a defined order and feed each other
+strengths:
+  - role/goal/backstory modelling produces strong task ownership
+  - explicit task ordering with context passing
+  - kickoff event gives a natural telemetry anchor
+agent_names: [DocumentAuditor, SynthesisSpecialist]
+prompt_guidance: >
+  Keep the crew metaphor: define each agent's role and goal, assign one task per agent, and
+  pass the previous task's output as context to the next. Emit crew.kickoff and task.start
+  events as the reference skeleton does. Keep roles crisp (auditor vs synthesiser) — the role
+  separation is what the benchmark rewards.
+pitfalls:
+  - duplicate roles with overlapping goals
+  - tasks without explicit context passing

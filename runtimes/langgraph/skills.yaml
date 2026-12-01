@@ -1,0 +1,20 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: langgraph
+display_name: LangGraph
+paradigm: state / graph
+topology: a StateGraph whose nodes are small pure steps wired with explicit edges and conditional routing
+strengths:
+  - deterministic node ordering with explicit edges
+  - shared typed state passed between nodes (TypedDict State)
+  - cheap conditional edges for validation or repair loops
+agent_names: [ConflictScanner, ReportSynthesizer]
+prompt_guidance: >
+  Model the pipeline as 2-3 focused graph nodes (e.g. conflict identification, then report
+  synthesis) that read and write the shared State dict. Keep each node's LLM call single-purpose
+  and pass the accumulated state forward instead of re-sending everything. Emit node.start /
+  node.finish events around each node exactly like the reference skeleton so the telemetry
+  agent graph stays meaningful.
+pitfalls:
+  - cramming all work into one giant node
+  - re-computing state instead of threading it through the graph

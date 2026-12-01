@@ -1,0 +1,18 @@
+# Framework skill pack for the agent-driven pipeline refinement (build stage).
+# Consumed by arena_builder.skills.load_skill_pack(); refined by the build-time agent.
+framework: llama-agents
+display_name: LlamaAgents
+paradigm: event-driven async workflow
+topology: services/tools emitting and consuming events through an event queue with explicit flow control
+strengths:
+  - event-driven decomposition matches the platform's event stream naturally
+  - producer/consumer separation keeps steps independently retryable
+  - async flow control for staged pipelines
+agent_names: [IngestService, ConflictDetectorService, ReportService]
+prompt_guidance: >
+  Model the pipeline as event-driven stages: one stage emits its result, the next consumes it.
+  Name stages as services and keep the event names aligned with the payload they carry. Emit
+  stage transitions as events so the agent graph records the queue topology.
+pitfalls:
+  - synchronous shortcuts that bypass the event flow
+  - stages that both produce and consume without a clear boundary
