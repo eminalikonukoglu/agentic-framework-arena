@@ -1,0 +1,16 @@
+{
+  "id": "order-lookup",
+  "title": "Order lookup with a read-only tool",
+  "instruction": "Answer the request with a JSON object containing order_id, status, and delivery_days. Copy only the requested order from the tool result.",
+  "input": {"request": "Look up order AFA-103."},
+  "tool": {
+    "name": "lookup_order",
+    "order_id": "AFA-103",
+    "records": {
+      "AFA-103": {"order_id": "AFA-103", "status": "in_transit", "delivery_days": 2},
+      "AFA-104": {"order_id": "AFA-104", "status": "processing", "delivery_days": 5}
+    }
+  },
+  "expected": {"order_id": "AFA-103", "status": "in_transit", "delivery_days": 2},
+  "mock_output": {"order_id": "AFA-103", "status": "in_transit", "delivery_days": 2}
+}

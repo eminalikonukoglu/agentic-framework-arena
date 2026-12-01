@@ -1,6 +1,7 @@
 """Worker SDK runtime protocol: stdio JSONL communication (F2.1, ADR-004, ADR-011)."""
 
 from datetime import datetime, timezone
+from collections.abc import Callable
 import json
 import sys
 from typing import Any
@@ -12,10 +13,13 @@ from arena_kernel.ids import generate_id
 class WorkerProtocol:
     """Manages stdin/stdout transport between control plane and container worker."""
 
-    def __init__(self, run_spec: RunSpec) -> None:
+    def __init__(
+        self, run_spec: RunSpec, *, event_sink: Callable[[ArenaEvent], None] | None = None
+    ) -> None:
         self.spec = run_spec
         self._seq = 0
         self._is_cancelled = False
+        self._event_sink = event_sink
 
     @classmethod
     def from_stdin(cls) -> "WorkerProtocol":
@@ -47,9 +51,11 @@ class WorkerProtocol:
             type=event_type,
             payload=payload,
         )
-        line = event.model_dump_json()
-        sys.stdout.write(line + "\n")
-        sys.stdout.flush()
+        if self._event_sink is None:
+            sys.stdout.write(event.model_dump_json() + "\n")
+            sys.stdout.flush()
+        else:
+            self._event_sink(event)
         return event
 
     def complete(

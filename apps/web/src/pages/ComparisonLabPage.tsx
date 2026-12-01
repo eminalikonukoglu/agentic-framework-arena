@@ -215,6 +215,11 @@ export function ComparisonLabPage() {
       <section className="arena-card" style={{ padding: "12px 16px" }} aria-label={t("Deney seçimi ve durum")}>
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
           <ExperimentPicker list={list} value={expId} onChange={setChosen} prominent />
+          {experiment && (
+            <a className="arena-btn" href={`/v1/experiments/${encodeURIComponent(expId)}/report.md`} download>
+              {t("Markdown raporunu indir")}
+            </a>
+          )}
           <div className="arena-status-bar" style={{ marginLeft: "auto" }}>
             <span>{t("Aday Havuzu: ")}<strong style={{ color: THEME.text }}>{candidates.length}</strong></span>
             <span style={{ color: THEME.line }}>|</span>
@@ -347,7 +352,7 @@ export function ComparisonLabPage() {
                     <h3 className="arena-card-title">{t("Ölçülen Çalıştırma")}</h3>
                     <KVRow label={t("Model")} value={modelId || experiment?.model_snapshot || "—"} />
                     <KVRow label={t("Token (ledger)")} value={selected.usage ? `${selected.usage.total_tokens.toLocaleString(locale)}${selected.usage.exact === false ? " (~)" : ""}${selected.usage.source ? ` · ${t(USAGE_SOURCE_LABEL[selected.usage.source] ?? "")}` : ""}` : "—"} />
-                    <KVRow label={t("Süre (ort.)")} value={selected.duration_ms === undefined ? "—" : `${selected.duration_ms.toFixed(2)} ms`} />
+                    <KVRow label={t("Medyan süre")} value={selected.duration_ms === undefined ? "—" : `${selected.duration_ms.toFixed(2)} ms`} />
                     <KVRow label={t("Tekrar")} value={`${selected.progress.repetitions_done} / ${selected.progress.repetitions_total}`} />
                     <KVRow label={t("Ajan sayısı")} value={selected.telemetry.agents.length} />
                     <KVRow label={t("Ajanlar arası mesaj")} value={selected.telemetry.links.reduce((s, l) => s + l.messages, 0)} />
@@ -374,6 +379,21 @@ export function ComparisonLabPage() {
                     )}
                   </div>
                 </div>
+                {Boolean(selected.measured?.runs?.length) && (
+                  <details style={{ marginTop: 16 }}>
+                    <summary>{t("Tekrar bazında ölçümler")}</summary>
+                    {selected.measured?.runs?.map((run) => (
+                      <KVRow key={run.repetition} label={`#${run.repetition}`} value={[
+                        run.execution_ok
+                          ? (run.acceptance_passed ? t("Geçti") : t("Eşiğin altında"))
+                          : t("Başarısız"),
+                        `${run.duration_ms.toLocaleString(locale)} ms`,
+                        run.tokens === null ? "—" : `${run.tokens.toLocaleString(locale)} token`,
+                        t(USAGE_SOURCE_LABEL[run.usage_source] ?? run.usage_source),
+                      ].join(" · ")} />
+                    ))}
+                  </details>
+                )}
                 {selectedStatic && (
                   <details style={{ marginTop: 16 }}>
                     <summary>{t("Yetenekler (katalog)")}</summary>

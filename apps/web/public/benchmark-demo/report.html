@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AFA native SDK pilot report</title>
+<style>
+body { font: 1rem/1.6 system-ui, sans-serif; max-width: 68rem; margin: 3rem auto; padding: 1rem }
+dt { font-weight: 650 } dd { margin-left: 0; overflow-wrap: anywhere }
+div { overflow-x: auto } table { width: 100%; border-collapse: collapse; text-align: left }
+td, th { border-bottom: 1px solid #aaa; padding: .6rem }
+</style>
+<h1>AFA native SDK pilot</h1>
+<p>Real SDK orchestration with scripted mock responses. Provider tokens are unavailable. Latency medians and token medians use successful runs. Sample counts are shown.</p>
+<dl><dt>Orchestration</dt><dd>native_sdk</dd><dt>Model mode</dt><dd>scripted_mock</dd><dt>Model</dt><dd>scripted-fixture-model</dd><dt>Source commit</dt><dd>—</dd><dt>Uncommitted source</dt><dd>—</dd><dt>Dependency lock SHA-256</dt><dd>44cab199d12cee17140af4d4a77e619df1bd061a3e8d90bcf1e62158beddaf1f</dd><dt>SDK versions</dt><dd>langgraph 1.0.5, google-adk 1.20.0</dd><dt>Timing scope</dt><dd>SDK graph or session setup and execution, after SDK imports</dd></dl>
+<div><table><thead><tr><th>Task</th><th>Framework</th><th>Passed / attempted</th><th>Failed</th><th>Median ms</th><th>Median tokens</th><th>Token samples</th><th>Token source</th></tr></thead>
+<tbody><tr><td>doc-review</td><td>langgraph</td><td>3/3</td><td>0</td><td>29.887</td><td>—</td><td>0</td><td>mock_no_provider</td></tr>
+<tr><td>doc-review</td><td>google-adk</td><td>3/3</td><td>0</td><td>4.656</td><td>—</td><td>0</td><td>mock_no_provider</td></tr>
+<tr><td>order-lookup</td><td>langgraph</td><td>3/3</td><td>0</td><td>8.611</td><td>—</td><td>0</td><td>mock_no_provider</td></tr>
+<tr><td>order-lookup</td><td>google-adk</td><td>3/3</td><td>0</td><td>4.272</td><td>—</td><td>0</td><td>mock_no_provider</td></tr>
+<tr><td>invoice-json</td><td>langgraph</td><td>3/3</td><td>0</td><td>14.025</td><td>—</td><td>0</td><td>mock_no_provider</td></tr>
+<tr><td>invoice-json</td><td>google-adk</td><td>3/3</td><td>0</td><td>6.412</td><td>—</td><td>0</td><td>mock_no_provider</td></tr></tbody></table></div>
+<p><a href="runs.json">Download all runs and fixture hashes</a></p>
+</html>

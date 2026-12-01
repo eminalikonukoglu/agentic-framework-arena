@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Inspect recorded LangGraph and Google ADK runs on public AFA fixtures.">
+  <title>AFA · Native SDK pilot</title>
+  <link rel="stylesheet" href="demo.css">
+  <script type="module" src="demo.mjs"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="https://github.com/eminalikonukoglu/agentic-framework-arena">AFA <span>Agentic Framework Arena</span></a>
+    <nav><a href="report.html">Report</a><a href="report.md" download>Markdown</a><a href="runs.json" download>Run data</a></nav>
+  </header>
+  <main>
+    <header class="intro">
+      <h1>Native SDK pilot</h1>
+      <p id="provenance" role="status">Loading recorded runs…</p>
+    </header>
+    <div id="workbench" hidden>
+      <section class="controls" aria-label="Comparison settings">
+        <label>Task <select id="task"></select></label>
+        <label>Latency weight <output id="weightValue" for="weight">0%</output>
+          <input id="weight" type="range" min="0" max="100" value="0" step="5">
+        </label>
+        <p>Scores blend fixture pass rate and relative median latency. Mock responses establish fixture behavior.</p>
+      </section>
+      <section aria-labelledby="comparison">
+        <h2 id="comparison">Compare frameworks</h2>
+        <p id="ranking" aria-live="polite"></p>
+        <div id="cards" class="cards"></div>
+      </section>
+      <section aria-labelledby="runsHeading">
+        <div class="section-head">
+          <h2 id="runsHeading">Recorded runs</h2>
+          <label>Framework <select id="framework"><option value="">All frameworks</option></select></label>
+        </div>
+        <div id="runs"></div>
+      </section>
+      <details>
+        <summary>Run provenance</summary>
+        <dl id="metadata"></dl>
+      </details>
+    </div>
+  </main>
+</body>
+</html>

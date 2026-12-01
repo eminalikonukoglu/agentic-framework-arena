@@ -1,0 +1,23 @@
+[project]
+name = "afa-native-pilot"
+version = "0.1.0"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "arena-contracts",
+    "arena-gateway",
+    "arena-kernel",
+    "arena-worker-sdk",
+    "google-adk==1.20.0",
+    "langgraph==1.0.5",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+
+[tool.uv.sources]
+arena-contracts = { path = "../../packages/contracts/python", editable = true }
+arena-gateway = { path = "../../services/model_gateway", editable = true }
+arena-kernel = { path = "../../packages/kernel", editable = true }
+arena-worker-sdk = { path = "../../packages/worker-sdk/python", editable = true }

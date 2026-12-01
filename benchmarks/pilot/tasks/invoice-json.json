@@ -1,0 +1,8 @@
+{
+  "id": "invoice-json",
+  "title": "Structured invoice extraction",
+  "instruction": "Extract exactly invoice_id, currency, subtotal_cents, and tax_cents as JSON. The two amounts must be integers in minor currency units.",
+  "input": {"invoice": "Invoice INV-042. Currency EUR. Subtotal 61.50. VAT 12.30. Total 73.80."},
+  "expected": {"invoice_id": "INV-042", "currency": "EUR", "subtotal_cents": 6150, "tax_cents": 1230},
+  "mock_output": {"invoice_id": "INV-042", "currency": "EUR", "subtotal_cents": 6150, "tax_cents": 1230}
+}

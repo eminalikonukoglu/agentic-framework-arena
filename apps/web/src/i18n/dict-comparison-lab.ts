@@ -1,5 +1,8 @@
 // Karşılaştırma Laboratuvarı sayfası çevirileri (ComparisonLabPage.tsx)
 export const DICT_COMPARISON_LAB: Record<string, string> = {
+  "Markdown raporunu indir": "Download Markdown report",
+  "Medyan süre": "Median duration",
+  "Tekrar bazında ölçümler": "Per-run measurements",
   // Sayfa başlığı ve üst bilgi
   "KARAR MOTORU VE PARETO SINIRI": "DECISION ENGINE AND PARETO FRONTIER",
   "Karşılaştırma Laboratuvarı ve Öneri": "Comparison Lab & Recommendation",
