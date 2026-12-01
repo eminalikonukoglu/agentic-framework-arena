@@ -12,11 +12,14 @@ import {
   ApiError,
   FRAMEWORK_IDS,
   api,
+  deleteUpload,
   isActive,
   post,
   rememberExperiment,
   stripBidi,
+  uploadFile,
   type ExperimentStatus,
+  type UploadInfo,
 } from "../api/client";
 import {
   PIPELINE_STEP_KEYS,
@@ -173,6 +176,13 @@ export function TaskPipelinePage() {
 
   const [history, setHistory] = useState<HistoryEntry[]>(() => loadHistory());
   const [codeModalOpen, setCodeModalOpen] = useState(false);
+  // ---- F-feature: görev testleri için veri yükleme ----
+  // Yüklenen belgeler deneyin girdisini oluşturur; beklenen çelişki sayısı
+  // beyan edilirse etiketli skorlama, edilmezse dürüst "etiketsiz" mod çalışır.
+  const [uploads, setUploads] = useState<UploadInfo[]>([]);
+  const [uploadingDocs, setUploadingDocs] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const [expectedConflictsInput, setExpectedConflictsInput] = useState("");
   // Arenayı başlatan düğme satırı: anketin son sorusundan tıklanınca ilerleme buraya kaydırılır.
   const launchRowRef = useRef<HTMLDivElement | null>(null);
   // Sorular üretildikten sonra görev-metni kartı gizlenir; "Görevi Netleştir" ekranı devralır.
@@ -498,6 +508,11 @@ export function TaskPipelinePage() {
       showNotice(t("Başlatmak için en az bir framework seçin."));
       return;
     }
+    // Yükleme kartı doğrulaması: boş olmayan ama sayı olmayan etiket girişi zinciri durdurur.
+    if (expectedConflictsInput.trim() && parsedExpectedConflicts === null) {
+      showNotice(t("Beklenen çelişki sayısı geçersiz: 0 veya daha büyük bir tamsayı girin ya da alanı boş bırakın."));
+      return;
+    }
     // Onay artık ayrı bir adım değil: bu tıklama kriterleri onaylar VE arenayı başlatır.
     setLaunching(true);
     setLaunchError("");
@@ -540,6 +555,10 @@ export function TaskPipelinePage() {
         // Yedek değerler yalnız TS null-tipi içindir (benchmarkReady false iken zaten engelli).
         repetitions: parsedRepetitions ?? 1,
         threshold: parsedThreshold !== null ? parsedThreshold / 100 : 0.9,
+        // F-feature: yüklenen görev verisi + beyanlı etiket (varsa) + eşzamanlılık
+        // genişliği (varsayılan 5: biten aday slotu anında sonraki adaya devreder).
+        ...(uploads.length ? { uploads: uploads.map((doc) => doc.id) } : {}),
+        ...(parsedExpectedConflicts !== null ? { expectedConflicts: parsedExpectedConflicts } : {}),
       };
       // Resume ilerlemesi yalnız AYNI görev için geçerlidir: taskData değiştiyse bayat ilerleme atılır.
       const fingerprint = hashPrefix(JSON.stringify(taskData));
@@ -709,6 +728,50 @@ export function TaskPipelinePage() {
     setGenerationError("");
   }
 
+  // ---- F-feature: veri yükleme işleyicileri ----
+  async function handleUpload(files: FileList | null) {
+    if (!files || !files.length) return;
+    setUploadingDocs(true);
+    setUploadError("");
+    try {
+      const added: UploadInfo[] = [];
+      for (const file of Array.from(files)) {
+        // İstemci tarafı erken reddi: tip + boyut (backend 256 KB üst sınırı uygular).
+        const okType = /\.(txt|md|json|csv)$/i.test(file.name);
+        if (!okType) {
+          setUploadError(`${file.name}: ${t("yalnızca .txt, .md, .json ve .csv dosyaları kabul edilir.")}`);
+          continue;
+        }
+        if (file.size === 0 || file.size > 256 * 1024) {
+          setUploadError(`${file.name}: ${t("dosya boş veya 256 KB sınırını aşıyor.")}`);
+          continue;
+        }
+        added.push(await uploadFile(file));
+      }
+      if (added.length) setUploads((prev) => [...prev, ...added]);
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : t("Dosya yüklenemedi."));
+    } finally {
+      setUploadingDocs(false);
+    }
+  }
+
+  async function handleRemoveUpload(id: string) {
+    try {
+      await deleteUpload(id);
+      setUploads((prev) => prev.filter((doc) => doc.id !== id));
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : t("Yükleme silinemedi."));
+    }
+  }
+
+  const parsedExpectedConflicts = (() => {
+    const trimmed = expectedConflictsInput.trim();
+    if (!trimmed) return null;
+    const value = Number.parseInt(trimmed, 10);
+    return Number.isFinite(value) && value >= 0 ? value : null;
+  })();
+
   return (
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 18 }}>
       {/* Sayfa başlığı kaldırıldı (kullanıcı tercihi); yalnız eylem düğmeleri sağ üstte kalır.
@@ -851,6 +914,91 @@ export function TaskPipelinePage() {
               <button type="button" className="arena-btn" key={sample} disabled={generating} onClick={() => setObjective(sample)}>{t(sample).slice(0, 48)}…</button>
             ))}
           </div>
+          {/* F-feature: görev testleri için veri yükleme kartı.
+              Yüklenen belgeler koşum girdisini oluşturur; beklenen çelişki sayısı
+              beyan edilirse etiketli F1, edilmezse dürüst etiketsiz mod kullanılır. */}
+          <section
+            aria-label={t("Görev verisi yükle")}
+            style={{
+              margin: "0 0 18px",
+              padding: "12px 14px",
+              border: `1px dashed ${THEME.line}`,
+              borderRadius: 8,
+              backgroundColor: THEME.panelAlt,
+            }}
+          >
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
+              <strong style={{ fontSize: 13 }}>{t("Görev verisi yükle")}</strong>
+              <span style={{ color: THEME.muted, fontSize: 12 }}>
+                {t("Denetlenecek belgeleri (.txt, .md, .json, .csv — en fazla 256 KB) ekleyin; koşum girdisi bu belgelerden oluşur.")}
+              </span>
+            </div>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 10, alignItems: "center" }}>
+              <label className="arena-btn" style={{ cursor: uploadingDocs ? "wait" : "pointer" }}>
+                {uploadingDocs ? t("Yükleniyor…") : t("Dosya Seç")}
+                <input
+                  type="file"
+                  multiple
+                  accept=".txt,.md,.json,.csv"
+                  style={{ display: "none" }}
+                  disabled={uploadingDocs || launching}
+                  onChange={(event) => {
+                    void handleUpload(event.target.files);
+                    event.target.value = "";
+                  }}
+                />
+              </label>
+              <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 12.5, color: THEME.muted }}>
+                {t("Beklenen çelişki sayısı (isteğe bağlı etiket):")}
+                <input
+                  type="number"
+                  min={0}
+                  style={{ width: 90, padding: "4px 8px", border: `1px solid ${THEME.line}`, borderRadius: 6, backgroundColor: "transparent", color: "inherit" }}
+                  value={expectedConflictsInput}
+                  placeholder={t("örn. 7")}
+                  disabled={launching}
+                  onChange={(event) => setExpectedConflictsInput(stripBidi(event.target.value))}
+                />
+              </label>
+            </div>
+            {uploads.length > 0 && (
+              <ul style={{ listStyle: "none", margin: "10px 0 0", padding: 0, display: "grid", gap: 6 }}>
+                {uploads.map((doc) => (
+                  <li
+                    key={doc.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      fontSize: 12.5,
+                      padding: "6px 10px",
+                      border: `1px solid ${THEME.line}`,
+                      borderRadius: 6,
+                      backgroundColor: THEME.panel,
+                    }}
+                  >
+                    <span style={{ overflowWrap: "anywhere" }}>{doc.filename}</span>
+                    <span style={{ color: THEME.muted }}>{(doc.size / 1024).toFixed(1)} KB</span>
+                    <span style={{ color: THEME.muted, fontFamily: "monospace", fontSize: 11 }}>{doc.sha256.slice(0, 12)}…</span>
+                    <button
+                      type="button"
+                      className="arena-btn"
+                      style={{ marginLeft: "auto", padding: "2px 10px" }}
+                      disabled={launching}
+                      onClick={() => void handleRemoveUpload(doc.id)}
+                    >
+                      {t("Kaldır")}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {uploadError && (
+              <p role="alert" style={{ margin: "8px 0 0", color: "var(--danger, #e5484d)", fontSize: 12.5 }}>
+                {uploadError}
+              </p>
+            )}
+          </section>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
             <button
               type="button"

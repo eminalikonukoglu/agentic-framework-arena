@@ -9,6 +9,7 @@ import os
 import zipfile
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import unquote
 
 import yaml
 from fastapi import FastAPI, Query, Request, Response, status
@@ -20,6 +21,7 @@ from pydantic import BaseModel, Field, StrictFloat, StrictInt, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from arena_api import runner
+from arena_api import pipeline_agent
 from arena_api.experiments import (
     DEFAULT_THRESHOLD,
     MAX_REPETITIONS,
@@ -531,6 +533,82 @@ def create_app() -> FastAPI:
         state.flush_now()
         return spec
 
+    # ---------------------------------------------------------- Uploads (F-feature)
+    # Görev testleri için veri yükleme: metadata state'te, içerik diskte
+    # data/uploads/<id>/ altında. Gövde ham dosya baytlarıdır; dosya adı
+    # X-Filename başlığından gelir (python-multipart bağımlılığı gerekmez).
+    _UPLOAD_SUFFIXES = frozenset({".txt", ".md", ".json", ".csv"})
+    _UPLOAD_FORBIDDEN_NAMES = frozenset({"", ".", "..", "con", "nul", "prn"})
+
+    @app.post("/v1/uploads", status_code=status.HTTP_201_CREATED)
+    async def create_upload(request: Request) -> dict[str, Any]:
+        # Dosya adı percent-encoded gelir (HTTP başlıkları ASCII'dir; Türkçe adlar
+        # bozulmasın) → burada açılır. Bu yüzden X-Filename bilinçli bir sözleşmedir.
+        filename_raw = unquote((request.headers.get("x-filename") or "").strip().strip('"'))
+        name = filename_raw.replace("\\", "/").rsplit("/", 1)[-1].strip()
+        stem, suffix = os.path.splitext(name)
+        if not name or name.lower() in _UPLOAD_FORBIDDEN_NAMES or ".." in name:
+            raise ArenaError(
+                code="UPLOAD_FILENAME_INVALID",
+                message="Geçerli bir dosya adı gerekli (X-Filename başlığı).",
+                details={"received": filename_raw[:120]},
+            )
+        if suffix.lower() not in _UPLOAD_SUFFIXES:
+            raise ArenaError(
+                code="UPLOAD_TYPE_UNSUPPORTED",
+                message="Yalnız .txt, .md, .json ve .csv dosyaları kabul edilir.",
+                details={"received": suffix or "(uzantı yok)", "allowed": sorted(_UPLOAD_SUFFIXES)},
+            )
+        body = await request.body()
+        if not body:
+            raise ArenaError(
+                code="UPLOAD_EMPTY",
+                message="Yüklenen dosya boş.",
+                details={"field": "body"},
+            )
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ArenaError(
+                code="UPLOAD_NOT_TEXT",
+                message="Dosya UTF-8 metin olmalı (ikili dosyalar kabul edilmez).",
+                details={"detail": str(exc)},
+            ) from exc
+        upload_id = generate_id("upl")
+        stored_rel = Path("uploads") / upload_id / f"{stem}{suffix.lower()}"
+        target = state.upload_root() / stored_rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="\n")
+        record = {
+            "id": upload_id,
+            "filename": f"{stem}{suffix.lower()}",
+            "size": len(body),
+            "sha256": hashlib.sha256(body).hexdigest(),
+            "stored_path": str(stored_rel),
+            "created_at": now_iso(),
+        }
+        state.uploads[upload_id] = record
+        state.flush_now()
+        return record
+
+    @app.get("/v1/uploads")
+    async def list_uploads() -> list[dict[str, Any]]:
+        return sorted(state.uploads.values(), key=lambda u: u["created_at"], reverse=True)
+
+    @app.delete("/v1/uploads/{upload_id}")
+    async def delete_upload(upload_id: str) -> dict[str, Any]:
+        record = state.uploads.pop(upload_id, None)
+        if record is None:
+            raise ResourceNotFoundError("Upload", upload_id)
+        target = state.upload_root() / record["stored_path"]
+        try:
+            target.unlink(missing_ok=True)
+            target.parent.rmdir()
+        except OSError:
+            pass  # kilitlemiş dosya: kayıt yine de state'ten düşer
+        state.flush_now()
+        return {"id": upload_id, "deleted": True}
+
     # Frameworks Registry (GP §14.2)
     @app.get("/v1/frameworks")
     async def list_frameworks() -> dict[str, Any]:
@@ -667,6 +745,50 @@ def create_app() -> FastAPI:
                     message="frameworks bir metin listesi olmalı.",
                     details={"field": "frameworks"},
                 )
+        if "uploads" in task_data and task_data["uploads"] is not None:
+            ids = task_data["uploads"]
+            if not isinstance(ids, list) or not all(isinstance(i, str) and i for i in ids):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="uploads bir metin (yükleme id) listesi olmalı.",
+                    details={"field": "uploads"},
+                )
+            if len(ids) > 20:
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="uploads en fazla 20 belge içerebilir.",
+                    details={"field": "uploads", "max": 20, "received": len(ids)},
+                )
+            unknown = [i for i in ids if i not in state.uploads]
+            if unknown:
+                raise ArenaError(
+                    code="UPLOAD_NOT_FOUND",
+                    message="task_data bilinmeyen yükleme id(ler)i içeriyor.",
+                    details={"field": "uploads", "unknown": unknown},
+                )
+            seen = len({u for u in ids})
+            if seen != len(ids):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="uploads listesinde tekrarlanan yükleme id var.",
+                    details={"field": "uploads"},
+                )
+        if "expectedConflicts" in task_data and task_data["expectedConflicts"] is not None:
+            raw = task_data["expectedConflicts"]
+            if isinstance(raw, bool) or not isinstance(raw, int) or not (0 <= raw <= 100000):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="expectedConflicts 0-100000 aralığında bir tamsayı olmalı.",
+                    details={"field": "expectedConflicts", "received": raw},
+                )
+        if "concurrency" in task_data and task_data["concurrency"] is not None:
+            raw = task_data["concurrency"]
+            if isinstance(raw, bool) or not isinstance(raw, int) or not (1 <= raw <= 10):
+                raise ArenaError(
+                    code="TASK_DATA_INVALID",
+                    message="concurrency 1-10 aralığında bir tamsayı olmalı.",
+                    details={"field": "concurrency", "received": raw},
+                )
         if "acceptanceRule" in task_data and task_data["acceptanceRule"] is not None:
             # REV-3 D4: kabul kuralı şartname anında doğrulanır; D5 ile AYNI
             # normalize_acceptance_rule kullanılır (tek doğruluk kaynağı).
@@ -728,6 +850,24 @@ def create_app() -> FastAPI:
                 details={"field": "acceptanceRule"},
             ) from exc
         exp_id = generate_id("exp")
+        # Yüklemeler deney anlık görüntüsüne KOPYALANIR: sonradan silinen bir
+        # yükleme geçmiş koşumların kanıt bütünlüğünü bozamaz.
+        uploads_snapshot: list[dict[str, Any]] = []
+        for uid in task.get("uploads") or []:
+            record = state.uploads.get(uid)
+            if record is None:
+                raise ArenaError(
+                    code="UPLOAD_NOT_FOUND",
+                    message="Yükleme kaydı spec ile deney oluşturma arasında silinmiş.",
+                    details={"field": "uploads", "upload_id": uid},
+                )
+            uploads_snapshot.append({
+                "id": record["id"],
+                "filename": record["filename"],
+                "sha256": record["sha256"],
+                "size": record["size"],
+            })
+        raw_concurrency = task.get("concurrency")
         experiment = {
             "id": exp_id,
             "spec_id": req.spec_id,
@@ -739,6 +879,11 @@ def create_app() -> FastAPI:
             "repetitions": repetitions,
             "threshold": min(1.0, max(0.0, threshold)),
             "acceptance_rule": acceptance_rule,
+            # F-feature: görev testleri için yüklenen veri + beyanlı etiket +
+            # yuvarlanan zamanlayıcı genişliği (varsayılan 5 eşzamanlı aday).
+            "uploads": uploads_snapshot,
+            "expected_conflicts": task.get("expectedConflicts"),
+            "concurrency": max(1, min(10, int(raw_concurrency))) if raw_concurrency else 5,
             "created_at": now_iso(),
             "started_at": None,
             "finished_at": None,
@@ -786,11 +931,94 @@ def create_app() -> FastAPI:
                 details={"unknown": unknown},
             )
         ids = state.build(exp, list(dict.fromkeys(frameworks)))
-        return {"experiment_id": exp_id, "status": "built", "candidates_count": len(ids)}
+
+        async def _refine_candidates() -> dict[str, Any]:
+            """Her adayı, o framework'ün beceri paketini taşıyan ajanla zenginleştir.
+
+            Zenginleştirme BAŞARISIZ olursa aday referans iskeletle kalır ve
+            nedeni hem aday kaydına (``refine_note``) hem olay akışına yazılır —
+            sessiz taklit yoktur. Ajan çağrıları da 5 eşzamanlıyla sınırlıdır.
+            """
+            sem = asyncio.Semaphore(5)
+            objective = exp.get("objective", "")
+            tallies = {"refined": 0, "fallback": 0}
+
+            async def _one(cid: str) -> None:
+                cand = state.candidates.get(cid)
+                if cand is None:
+                    return
+                fw = cand["framework_id"]
+                try:
+                    entrypoint = runner.entrypoint_name(cand["code"])
+                except ValueError as exc:
+                    with state.lock:
+                        cand["refine_note"] = f"reference skeleton unusable: {exc}"
+                    state.add_event(exp, fw, "build.refine_fallback", {"reason": str(exc)})
+                    tallies["fallback"] += 1
+                    return
+                async with sem:
+                    code, why = await pipeline_agent.refine_candidate(
+                        fw, entrypoint, objective, cand["code"]
+                    )
+                with state.lock:
+                    if code is not None:
+                        cand["code"] = code
+                        cand["code_source"] = "agent-refined"
+                        cand.pop("refine_note", None)
+                    else:
+                        cand["code_source"] = "reference-skeleton"
+                        cand["refine_note"] = why
+                if code is not None:
+                    tallies["refined"] += 1
+                    state.add_event(exp, fw, "build.agent_refined", {})
+                else:
+                    tallies["fallback"] += 1
+                    state.add_event(exp, fw, "build.refine_fallback", {"reason": why})
+
+            await asyncio.gather(*(_one(cid) for cid in ids))
+            state.flush_now()
+            return tallies
+
+        if exp.get("refining"):
+            raise ArenaError(
+                code="EXPERIMENT_BUSY",
+                message="Bu deney için ajan zenginleştirmesi zaten sürüyor.",
+                details={"experiment_id": exp_id},
+                retryable=True,
+            )
+        if pipeline_agent.refinement_enabled():
+            with state.lock:
+                exp["refining"] = True
+            try:
+                tallies = await _refine_candidates()
+                summary = {**tallies, "mode": "agent"}
+            finally:
+                with state.lock:
+                    exp["refining"] = False
+        else:
+            summary = {
+                "refined": 0,
+                "fallback": 0,
+                "mode": "reference-only",
+                "reason": "ARENA_DESIGN sağlayıcısı yapılandırılmadı veya ARENA_AGENT_BUILD=0",
+            }
+        return {
+            "experiment_id": exp_id,
+            "status": "built",
+            "candidates_count": len(ids),
+            "agent_refinement": summary,
+        }
 
     @app.post("/v1/experiments/{exp_id}/run", status_code=status.HTTP_202_ACCEPTED)
     async def run_experiment(exp_id: str) -> dict[str, Any]:
         exp = state.experiment(exp_id)
+        if exp.get("refining"):
+            raise ArenaError(
+                code="EXPERIMENT_BUSY",
+                message="Ajan zenginleştirmesi sürüyor; koşum bitince tekrar deneyin.",
+                details={"experiment_id": exp_id},
+                retryable=True,
+            )
         state.start(exp)
         return {"experiment_id": exp_id, "status": exp["status"]}
 
@@ -909,6 +1137,7 @@ def create_app() -> FastAPI:
         data: list[CandidateBenchmarkData] = []
         below_quality: list[str] = []
         unmeasured: list[str] = []  # F-32: cancelled/failed candidates must stay visible
+        unlabeled_quality: list[str] = []  # etiketsiz özel koşum: kalite bilinmiyor
         for cid in exp["candidates"]:
             # REV-3 D6: doğrudan indeks yerine .get + temiz 404 (KeyError 500 olmasın).
             can = cands_map.get(cid)
@@ -919,21 +1148,35 @@ def create_app() -> FastAPI:
             if not m or not ev:
                 unmeasured.append(can["framework_id"])
                 continue  # not measured (cancelled / failed before scoring)
-            if m["quality"] < req.min_quality:
+            quality = m.get("quality")
+            if quality is None:
+                # Etiketsiz özel yükleme koşumu: F1 hesaplanamadığı için kalite
+                # bilinmiyor. Sıralamaya "bilinmiyor → 0" ile katılır ve durum
+                # 'unlabeled_quality' listesinde dürüstçe raporlanır; uydurma
+                # bir F1 üretilmez.
+                unlabeled_quality.append(can["framework_id"])
+                quality = 0.0
+            if quality < req.min_quality:
                 below_quality.append(can["framework_id"])
             data.append(
                 CandidateBenchmarkData(
                     candidate_id=can["id"],
                     framework_id=can["framework_id"],
-                    is_eligible=bool(ev["eligible"]) and m["quality"] >= req.min_quality,
-                    quality_score=m["quality"],
+                    is_eligible=bool(ev["eligible"]) and quality >= req.min_quality,
+                    quality_score=quality,
                     speed_score=m["speed"],
                     token_efficiency_score=m["token"],
                     reliability_score=m["reliability"],
                 )
             )
         result = ranking_engine.rank_candidates(data, req.weights)
-        return {**result, "min_quality": req.min_quality, "below_quality": below_quality, "unmeasured": unmeasured}
+        return {
+            **result,
+            "min_quality": req.min_quality,
+            "below_quality": below_quality,
+            "unmeasured": unmeasured,
+            "unlabeled_quality": unlabeled_quality,
+        }
 
     # Artifact Export (GP §14.2, ADR-009)
     def _docker_extras(candidate: dict[str, Any]) -> dict[str, str]:

@@ -323,3 +323,29 @@ export const STATUS_LABEL: Record<ExperimentStatus, string> = {
   cancelled: "İptal edildi",
   failed: "Başarısız",
 };
+
+// ---- Uploads (F-feature: görev testleri için veri yükleme) ----
+
+export interface UploadInfo {
+  id: string;
+  filename: string;
+  size: number;
+  sha256: string;
+  created_at: string;
+}
+
+/** Ham gövde yüklemesi: gövde dosya baytları, dosya adı percent-encoded X-Filename
+ *  başlığında (HTTP başlıkları ASCII'dir; Türkçe dosya adları bozulmasın diye). */
+export async function uploadFile(file: File, opts?: ApiOptions): Promise<UploadInfo> {
+  return api<UploadInfo>("/v1/uploads", {
+    method: "POST",
+    body: file,
+    headers: { "X-Filename": encodeURIComponent(file.name) },
+    timeoutMs: opts?.timeoutMs ?? 30000,
+  });
+}
+
+export const listUploads = (opts?: ApiOptions) => api<UploadInfo[]>("/v1/uploads", opts);
+
+export const deleteUpload = (id: string, opts?: ApiOptions) =>
+  api<{ id: string; deleted: boolean }>(`/v1/uploads/${id}`, { method: "DELETE", ...opts });

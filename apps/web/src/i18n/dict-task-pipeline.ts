@@ -119,4 +119,17 @@ export const DICT_TASK_PIPELINE: Record<string, string> = {
   "Hatanın başındaki aşama, başlatmanın hangi adımında takıldığını gösterir; yeniden denediğinizde tamamlanan adımlar tekrar istenmez.": "The stage at the start of the error shows which launch step got stuck; when you retry, the completed steps are not asked again.",
   // B1: bozuk geçmiş kaydı geri yükleme uyarısı
   "Taslak yüklenemedi — kayıt bozuk.": "Draft could not be loaded — the record is corrupted.",
+  // F-feature: görev testleri için veri yükleme (upload) kartı
+  "Görev verisi yükle": "Upload task data",
+  "Denetlenecek belgeleri (.txt, .md, .json, .csv — en fazla 256 KB) ekleyin; koşum girdisi bu belgelerden oluşur.": "Attach the documents to audit (.txt, .md, .json, .csv — up to 256 KB); the run input is built from these documents.",
+  "Yükleniyor…": "Uploading…",
+  "Dosya Seç": "Choose files",
+  "Beklenen çelişki sayısı (isteğe bağlı etiket):": "Expected conflict count (optional label):",
+  "örn. 7": "e.g. 7",
+  "Kaldır": "Remove",
+  "Dosya yüklenemedi.": "The file could not be uploaded.",
+  "Yükleme silinemedi.": "The upload could not be removed.",
+  "yalnızca .txt, .md, .json ve .csv dosyaları kabul edilir.": "only .txt, .md, .json and .csv files are accepted.",
+  "dosya boş veya 256 KB sınırını aşıyor.": "the file is empty or exceeds the 256 KB limit.",
+  "Beklenen çelişki sayısı geçersiz: 0 veya daha büyük bir tamsayı girin ya da alanı boş bırakın.": "Expected conflict count is invalid: enter a whole number of 0 or more, or leave the field empty.",
 };
