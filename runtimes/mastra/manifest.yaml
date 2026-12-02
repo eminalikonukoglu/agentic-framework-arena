@@ -3,8 +3,10 @@ upstream: https://github.com/mastra-ai/mastra
 runtime: typescript
 package: "@mastra/core"
 release_version: "1.86.0"
-image_digest: "sha256:c8d9e0f1a2b34c5d6e7f8a9b0c1d2e3f4a5b6c7d"
-lockfile_sha256: "2109876543abcdef0123456789abcdef01234567"
+# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
+# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
+image_digest: ""
+lockfile_sha256: ""
 docs_revision: "v1.86.0"
 worker_protocol: 1
 # REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
@@ -17,7 +19,7 @@ capabilities:
   streaming: declared
   typescript_workflows: declared
   gateway_compatibility: declared
+# SBOM henüz üretilmedi (artifacts/sbom yok); 'passed' beyanı kanıtsızdı.
 security:
-  sbom_ref: artifacts/sbom/mastra.json
-  scan_status: passed
+  scan_status: not_scanned
 status: ready_cold

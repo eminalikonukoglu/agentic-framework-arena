@@ -7,6 +7,10 @@ import os
 # Persist nothing between tests unless a test explicitly opts in via tmp_path.
 # _state_file() reads this at create_app() time, so it must be set before that.
 os.environ.setdefault("ARENA_STATE_FILE", "")
+# B kapanışı: SDK alt-süreç koşumları (SDK import'u ~14 s) yalnız özel
+# integration testinde gerçekten koşulur; hızlı API testleri referans yolu
+# kullanır (SDK yolu test_pilot_sdk_bridge.py'de ayrıca ve gerçekten test edilir).
+os.environ.setdefault("ARENA_SDK_EXECUTION", "off")
 
 import pytest
 from fastapi.testclient import TestClient

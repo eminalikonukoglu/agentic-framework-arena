@@ -4,7 +4,7 @@ AFA is an open-source workbench for comparing agent workflow designs on your own
 
 [Try the offline demo](#quick-start-windows) · [Framework catalog](#framework-catalog) · [Contribute](CONTRIBUTING.md)
 
-**Current status.** The main app's ten catalog entries run as reference worker simulations. The offline app uses a deterministic mock model. The separate native SDK pilot runs LangGraph and Google ADK on three public tasks with scripted model responses or an explicitly configured live provider. Worker isolation for the main app is planned in [ADR-0004](docs/adr/0004-runtime-isolation-versioned-oci.md).
+**Current status.** The main app's ten catalog entries run as reference worker simulations — refined into framework-specific worker code by a build-time agent (and audited by a domain-expert agent) whenever the design provider is configured. The offline app uses a deterministic mock model. The separate native SDK pilot runs LangGraph and Google ADK on three public tasks with scripted model responses or an explicitly configured live provider. Worker isolation for the main app is planned in [ADR-0004](docs/adr/0004-runtime-isolation-versioned-oci.md).
 
 [Open the interactive pilot demo](https://eminalikonukoglu.github.io/agentic-framework-arena/) · [Run the native SDK pilot](benchmarks/pilot/README.md) · [Read the benchmark plan](docs/plans/native-benchmark-preview.md)
 
@@ -15,8 +15,13 @@ AFA is an open-source workbench for comparing agent workflow designs on your own
 ## How it works
 
 1. The task is described in natural language (or imported); ambiguities are resolved
-   with clarifying questions and locked into an approved task spec.
-2. The experiment prepares a reference worker for each selected catalog entry.
+   with clarifying questions and locked into an approved task spec. Approval is
+   explicitly an **acceptance-criteria sign-off**: the criteria are summarized,
+   confirmed, hashed into the spec, and re-verified when the experiment opens.
+2. The experiment prepares a reference worker for each selected catalog entry, and
+   an agent refines each one into framework-specific worker code grounded in the
+   approved requirements; a second, domain-expert agent then reviews every
+   candidate against those requirements (one repair round on blockers).
 3. All candidates run with the same model, data, tools, and budget.
 4. Quality, latency, tokens, and reliability are measured; candidates that pass the
    hard criteria are ranked with the user's weights.
@@ -35,7 +40,7 @@ AFA is an open-source workbench for comparing agent workflow designs on your own
 ```
 apps/            User-facing applications
   api/           FastAPI control plane (experiments, runs, rankings, exports)
-  web/           React + Vite web UI (10 tabs: Task Studio → Comparison Lab → Export)
+  web/           React + Vite web UI (5 pages: Task Pipeline → Arena → Comparison Lab → Framework Hub → Export)
   cli/           arena-cli command-line interface
 services/        Domain services (pure-Python packages, src layout)
   experiment_controller/  Experiment lifecycle & orchestration
@@ -57,6 +62,12 @@ registry/        framework-catalog.yaml (the 10-framework catalog)
 
 The control plane never imports framework code; framework code lives only under
 `runtimes/<id>/` and talks to the platform exclusively through `WorkerProtocol`.
+
+> **Honest status note:** `services/experiment_controller`, `services/tool_broker`
+> and `services/telemetry` exist as tested domain packages but are not yet wired
+> into the control plane — orchestration, evaluation and event persistence live in
+> `apps/api` today. `make contracts` currently validates the JSON Schemas only
+> (no code generation yet; see ADR-0013).
 
 ## Quick start (Windows)
 
@@ -96,7 +107,9 @@ put real values in your local `.env`, never in the repo):
 - `ARENA_PROVIDER_TRANSPORT` — `openai` (default) or `opencode`.
 - `ARENA_MODEL_ID` — the single model all pipelines share (e.g. `gpt-4o-mini`).
 - `ARENA_DESIGN_API_KEY` / `ARENA_DESIGN_MODEL` — optional key for AI-assisted task
-  design; falls back to built-in templates when unset.
+  design, agent-driven question/criteria review, framework-specific worker
+  production during build, and the domain-expert review pass; falls back to
+  built-in templates when unset.
 - `ARENA_STATE_FILE` — control-plane state file (default `./data/arena_state.json`).
 
 ### Docker Compose alternative
@@ -156,7 +169,7 @@ The `PYTHONPATH` is required because the packages use a `src` layout without a
 single editable root install. `run_system.bat` sets the same value for you.
 
 Other useful commands: `make lint` (ruff + mypy), `make format`, `make contracts`
-(regenerate Python/TS contracts from JSON Schema).
+(validates the JSON Schemas; Py/TS code generation is not implemented yet).
 
 ## Framework catalog
 

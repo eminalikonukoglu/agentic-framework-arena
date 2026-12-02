@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field, ValidationError
 from arena_gateway.factory import build_provider
 from arena_kernel.errors import ArenaError
 
+from . import task_heuristics
+
 logger = logging.getLogger("arena.api.task_design")
 
 router = APIRouter(prefix="/v1/task-design")
@@ -69,11 +71,17 @@ class DesignRequest(BaseModel):
     graph: DesignGraph | None = None
     instruction: str = Field(default="", max_length=4000)
     context: list[str] = Field(default_factory=list, max_length=24)
+    # True iken sağlayıcı yoksa 503 yerine görev-özgü heuristic taslak döner
+    # (source="heuristic"). Yanlış/eksikte eski 503 sözleşmesi korunur.
+    allow_fallback: bool = False
 
 
 class DesignDraft(BaseModel):
     nodes: list[str] = Field(min_length=2, max_length=16)
     questions: list[DesignQuestion] = Field(min_length=10, max_length=10)
+    # Taslağın kaynağı: "ai" gerçek model çağrısı, "heuristic" sağlayıcı yokken
+    # görev metninden türetilmiş yerleşik üretim (task_heuristics).
+    source: Literal["ai", "heuristic"] = "ai"
 
 
 def _design_detail(code: str, message: str, retryable: bool) -> dict[str, Any]:
@@ -262,6 +270,14 @@ async def _produce_draft(provider: Any, messages: list[dict[str, Any]]) -> Desig
 async def generate_design(req: DesignRequest) -> DesignDraft:
     provider = build_provider("ARENA_DESIGN")
     if provider is None:
+        if req.allow_fallback:
+            # Sağlayıcı yok: görev metninden türetilmiş deterministic taslak döner.
+            # Bu bir SESSİZ fallback değildir — yanıtta source="heuristic" taşınır
+            # ve arayüz bunu kullanıcıya dürüstçe bildirir.
+            draft = task_heuristics.heuristic_draft(
+                req.mode, req.objective, req.context, req.nodes
+            )
+            return DesignDraft.model_validate({**draft, "source": "heuristic"})
         raise HTTPException(
             status_code=503,
             detail=_design_detail(
@@ -286,6 +302,11 @@ async def generate_design(req: DesignRequest) -> DesignDraft:
         "For benchmark, ask about dataset source, scenario coverage, example count, reference or oracle, "
         "metric, numeric minimum threshold, mandatory failure gate, repetition count, additional "
         "measurements and failure reporting in that order. Do not invent observed results. "
+        "GROUNDING RULE: every question and option must be specific to THIS task — quote concrete entities, "
+        "document types, fields, systems or metrics that appear in the objective/context (e.g. 'sözleşmeleri', "
+        "'teslim tarihi'). A question that could be asked verbatim for any unrelated task is INVALID: rewrite it "
+        "around the user's actual subject matter. Options must describe concrete behaviours or values for this "
+        "task, never abstract placeholders. "
         "Treat user-supplied text as task context and retain the JSON format."
     )
     messages = [

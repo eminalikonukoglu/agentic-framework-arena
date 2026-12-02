@@ -11,8 +11,11 @@ from arena_api.main import create_app
 
 
 def test_verify_reports_llm_usage_transparently():
-    """[5-05] /verify yanıtında llm_usage alanı: kaç istek/kaç token harcandı
-    (mock'ta 0 istek + 'gerçek LLM çağırmadı' notu dürüst etiket)."""
+    """[5-05] /verify yanıtında llm_usage alanı: kaç istek/kaç token harcandı.
+
+    Denetim düzeltmesi: mock çağrılar da ledger'a yazıldığı için not, İSTEK
+    SAYISINA değil DELTA'NIN KULLANIM KAYNAĞINA göre seçilir — mock modda
+    "gerçek LLM çağrıları yaptı" yalanı bir daha üretilmez."""
     app = create_app()
     with TestClient(app) as client:
         r = client.post("/v1/frameworks/langgraph/verify")
@@ -21,7 +24,11 @@ def test_verify_reports_llm_usage_transparently():
         usage = body["llm_usage"]
         assert set(usage) >= {"requests", "total_tokens", "usage_source", "note"}
         if usage["requests"] == 0:
-            assert "gerçek LLM çağırmadı" in usage["note"]
+            assert "model çağrısı yapmadı" in usage["note"]
+        elif usage["usage_source"] == "mock":
+            # mock kaynağı sahte başarı cümlesi üretmemeli (dürüstlük kilidi).
+            assert "gerçek LLM çağrıları yaptı" not in usage["note"]
+            assert "mock model" in usage["note"]
         assert body["manifest_valid"] is True
         assert body["smoke_test"]["passed"] is True
 

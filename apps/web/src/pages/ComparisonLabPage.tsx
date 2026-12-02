@@ -16,7 +16,8 @@ const METRIC_LABELS = ["Kalite", "Hız", "Token Verimliliği", "Güvenilirlik"] 
 const USAGE_SOURCE_LABEL: Record<string, string> = {
   provider_reported: "Sağlayıcı raporu (tam)",
   derived: "BPE türetilmiş",
-  measured: "Mock ölçümü",
+  measured: "Mock ölçümü (eski)",
+  mock: "Mock (yaklaşık sayım)",
   estimated: "Tahminî",
   mixed: "Karışık",
   none: "Kayıt yok",

@@ -8,11 +8,13 @@ quality is scored against the labeled fixtures in ``benchmarks/fixtures``.
 from __future__ import annotations
 
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import math
 import os
 import re
+import sys
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -29,6 +31,8 @@ from arena_gateway.domain.token_counter import count_tokens
 from arena_gateway.runtime import get_gateway
 from arena_kernel.ids import generate_id
 from arena_worker_sdk.protocol import WorkerProtocol
+
+from arena_api import sdk_executor
 
 ROOT = Path(__file__).resolve().parents[4]
 RUNTIMES_DIR = ROOT / "runtimes"
@@ -251,9 +255,21 @@ def _load_module(framework_id: str, source: str | None = None) -> tuple[Any, str
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     else:
-        module = importlib.util.module_from_spec(importlib.util.ModuleSpec(module_name, None))
+        # Python 3.14'te importlib.util.ModuleSpec takma adı kaldırıldı;
+        # kanonik ev importlib.machinery (tüm sürümlerde mevcut).
+        module = importlib.util.module_from_spec(importlib.machinery.ModuleSpec(module_name, None))
         module.__file__ = str(path)  # sentinel path: fallback doküman çözümlemesi doğru çalışsın
-        exec(compile(code_text, str(path), "exec"), module.__dict__)  # noqa: S102 — güvenlik watchdog'u üretim anında bu kaynağı zaten denetledi
+        # Spek-tabanlı exec_module'ün aksine manuel exec() modülü sys.modules'a
+        # eklemez; kayıtsız modülde tanımlanan @dataclass'lar Python 3.12+
+        # meta-veri çözümlemesinde (dataclasses._is_type ->
+        # sys.modules.get(cls.__module__).__dict__) NoneType AttributeError
+        # verir. Modülü exec ÖNCESİ kaydet, hata durumunda temizle.
+        sys.modules[module_name] = module
+        try:
+            exec(compile(code_text, str(path), "exec"), module.__dict__)  # noqa: S102 — güvenlik watchdog'u üretim anında bu kaynağı zaten denetledi
+        except BaseException:
+            sys.modules.pop(module_name, None)
+            raise
     return module, name
 
 
@@ -312,21 +328,152 @@ def validate_manifest(manifest: dict[str, Any], framework_id: str) -> list[str]:
 
 
 def fixture_state() -> dict[str, Any]:
-    """Verify fixture integrity (sha256 vs manifest) and read the labeled conflict count."""
+    """Verify fixture integrity (sha256 vs manifest) and read the labeled conflict count.
+
+    D5 sampleCount uygulaması (denetim kapanışı): artık TÜM held-out örnekleri
+    okunur — her örnek kendi etiket sayısını ve (varsa) aspect tanımlarını taşır.
+    ``labeled_conflicts`` geriye dönük uyumluluk için ilk örneğin etiketi kalır;
+    çok örnekli seçim ``plan_sample_selection`` ile yapılır.
+    """
     manifest = json.loads((FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))
     verified = True
     for entry in [*manifest["public_samples"], *manifest["held_out_samples"]]:
         data = (FIXTURE_DIR / entry["path"]).read_bytes().replace(b"\r\n", b"\n")  # autocrlf-safe
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             verified = False
-    held_out = (FIXTURE_DIR / manifest["held_out_samples"][0]["path"]).read_text(encoding="utf-8")
-    match = re.search(r"çelişki sayısı:\s*(\d+)", held_out)
-    labeled = int(match.group(1)) if match else 0
+    held_out_entries: list[dict[str, Any]] = []
+    for entry in manifest["held_out_samples"]:
+        held_out = (FIXTURE_DIR / entry["path"]).read_text(encoding="utf-8")
+        match = re.search(r"çelişki sayısı:\s*(\d+)", held_out)
+        labeled = int(match.group(1)) if match else 0
+        held_out_entries.append({
+            "path": entry["path"],
+            "labeled": labeled,
+            "aspects": [dict(aspect) for aspect in entry.get("aspects", [])],
+        })
     return {
         "benchmark_id": manifest["benchmark_id"],
         "integrity_verified": verified,
-        "labeled_conflicts": labeled,
+        "labeled_conflicts": held_out_entries[0]["labeled"] if held_out_entries else 0,
+        "held_out_samples": held_out_entries,
         "public_input": f"benchmarks/fixtures/doc-review/{manifest['public_samples'][0]['path']}",
+    }
+
+
+def plan_sample_selection(
+    fixture: dict[str, Any] | None, acceptance_rule: dict[str, Any] | None
+) -> dict[str, Any]:
+    """acceptanceRule.sampleCount'ı GERÇEKTEN uygula (D5 kapanışı; denetim bulgusu).
+
+    Seçim, deneyin held-out örnekleri üzerinde yapılır: istenen örnek sayısı kadar
+    örnek (sabit sırayla) skora girer. İstenen sayı mevcut örnekten fazlaysa
+    SESSİZCE kırpılmak yerine dürüst bir not üretilir. Etiket/aspect bulunmayan
+    özel yükleme yolunda tek etiketle eski davranış korunur.
+
+    Dönen şekil: {"requested", "available", "used", "labels": [int],
+    "aspects": [...], "note": str | None}. ``labels`` boşsa etiket yoktur
+    (unlabeled mod) — çağıran None etiketle skorlamaya devam eder.
+    """
+    samples = list((fixture or {}).get("held_out_samples") or [])
+    if not samples:
+        single = (fixture or {}).get("labeled_conflicts")
+        labels = [int(single)] if isinstance(single, int) else []
+        return {
+            "requested": None,
+            "available": 0 if single is None else 1,
+            "used": len(labels),
+            "labels": labels,
+            "aspects": [],
+            "note": None,
+        }
+    requested_raw = (acceptance_rule or {}).get("sampleCount")
+    requested = int(requested_raw) if isinstance(requested_raw, int) and requested_raw > 0 else None
+    used = samples if requested is None else samples[:requested]
+    note = None
+    if requested is not None and requested > len(samples):
+        note = (
+            f"sampleCount={requested} istenen doğrulama örneği sayısı mevcut held-out "
+            f"örnek sayısını ({len(samples)}) aşıyor; {len(samples)} örnekle skorlandı."
+        )
+    aspects = list(used[0].get("aspects") or []) if used else []
+    same_aspects = all((s.get("aspects") or []) == aspects for s in used)
+    if len(used) > 1 and not same_aspects:
+        # Aspect kümeleri örnekler arasında farklıysa aspect modu örnek bazında
+        # tanımsızlaşır → dürüst geri dönüş: sayı-proxy modu.
+        aspects = []
+        note = (note + " " if note else "") + (
+            "Held-out örneklerinin aspect tanımları farklı olduğundan aspect eşleştirmesi "
+            "kapatıldı; sayı-proxy modunda çok örnekli ortalama kullanıldı."
+        )
+    return {
+        "requested": requested,
+        "available": len(samples),
+        "used": len(used),
+        "labels": [int(s["labeled"]) for s in used],
+        "aspects": aspects,
+        "note": note,
+    }
+
+
+def _proxy_f1(predicted: int | None, labeled: int) -> tuple[float, float, float]:
+    """Sayı-proxy (mevcut davranış): yalnızca sayaçlar bilindiğinde çalışır."""
+    tp = min(predicted or 0, labeled)
+    precision = tp / predicted if predicted else 0.0
+    recall = tp / labeled if labeled else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return precision, recall, f1
+
+
+def match_conflict_aspects(
+    output: dict[str, Any], labeled_aspects: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Predicted conflict ASPECT'lerini etiketli aspect'lerle eşleştir (A2 kapanışı).
+
+    Sayı-proxy'nin ("min(predicted, labeled)") tam tersi burada dürüsttür: bir
+    tahmin yalnızca tanımlı bir aspect ile eşleşirse doğru sayılır — yanlış
+    konudaki çelişkiler precision'ı DÜŞÜRÜR, kaçırılan aspect'ler recall'ı
+    düşürür. Eşleştirme deterministiktir: aspect adı veya anahtar kelimeler,
+    tahminin aspect+detail metninde (casefold) aranır.
+
+    Çıktıda çelişki LİSTESİ yoksa (yalnız sayaç bildiren işçiler) None döner —
+    çağıran sayı-proxy moduna düşer.
+    """
+    conflicts: list[dict[str, Any]] = []
+    for key in _CONFLICT_LIST_KEYS:
+        value = output.get(key)
+        if isinstance(value, list):
+            conflicts = [item for item in value if isinstance(item, dict)]
+            break
+    if not conflicts:
+        return None
+
+    def text_of(item: dict[str, Any]) -> str:
+        # Çeşitli iskeletlerin anahtar adları (llama-agents "details" kullanır,
+        # mastra "field"): hepsi aynı eşleştirme havuzuna düşer.
+        return " ".join(
+            str(item.get(k, ""))
+            for k in ("aspect", "detail", "details", "topic", "description", "summary", "field")
+        ).casefold()
+
+    remaining = [dict(aspect) for aspect in labeled_aspects if isinstance(aspect, dict)]
+    matched: list[str] = []
+    for item in conflicts:
+        text = text_of(item)
+        hit = None
+        for aspect in remaining:
+            name = str(aspect.get("aspect", "")).casefold()
+            keywords = [str(k).casefold() for k in aspect.get("keywords", [])]
+            if (name and name in text) or any(k and k in text for k in keywords):
+                hit = aspect
+                break
+        if hit is not None:
+            remaining.remove(hit)
+            matched.append(str(hit.get("id", "")))
+    return {
+        "predicted": len(conflicts),
+        "labeled": len(labeled_aspects),
+        "matched_aspect_ids": matched,
+        "missed_aspect_ids": [str(aspect.get("id", "")) for aspect in remaining],
     }
 
 
@@ -460,6 +607,9 @@ def score_output(
     labeled: int | None,
     threshold: float,
     acceptance_rule: dict[str, Any] | None = None,
+    *,
+    labeled_aspects: list[dict[str, Any]] | None = None,
+    extra_labels: list[int] | None = None,
 ) -> dict[str, Any]:
     """Score one worker output; D5: optional acceptance-rule evaluation.
 
@@ -471,6 +621,18 @@ def score_output(
     iken F1 HESAPLANMAZ ve None raporlanır; uygunluk yalnız şema + zorunlu terim
     kapısına bağlıdır. Sıfırla doldurulmuş sahte bir F1 üretilmez — kalite metni
     "bilinmiyor" olarak aşağı akışa taşınır.
+
+    A2 kapanışı — aspect eşleştirmesi: ``labeled_aspects`` verildiyse ve çıktı
+    çelişki LİSTESİ taşıyorsa eşleşme aspect düzeyinde yapılır (``match_mode:
+    "aspect"``); yanlış konudaki çelişki precision'ı gerçekten düşürür. Liste
+    yoksa eski sayı-proxy modu korunur (``match_mode: "count-proxy"``) — ama
+    artık mod HONEST şekilde etiketlenir.
+
+    A3 kapanışı — çok örnekli skorlama: ``extra_labels`` (sampleCount seçiminin
+    kalan held-out etiketleri) verildiyse sayı-proxy modunda etiket başına F1
+    hesaplanıp ortalanır ve örnek başına skor ``sample_scores`` ile raporlanır.
+    Aspect modunda tüm örnekler aynı aspect kümesini paylaştığından tek
+    hesaplama yeterlidir (plan_sample_selection bunu garanti eder).
     """
     schema_ok = valid_report_schema(output)
     predicted = extract_conflict_count(output) if schema_ok else None
@@ -483,6 +645,7 @@ def score_output(
             "predicted_conflicts": predicted,
             "labeled_conflicts": None,
             "label_mode": "unlabeled",
+            "match_mode": None,
             "precision": None,
             "recall": None,
             "conflict_f1": None,
@@ -490,10 +653,35 @@ def score_output(
             "criteria": [c.model_dump(mode="json") for c in criteria],
         }
     else:
-        tp = min(predicted or 0, labeled)
-        precision = tp / predicted if predicted else 0.0
-        recall = tp / labeled if labeled else 0.0
-        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+        aspect = match_conflict_aspects(output, labeled_aspects) if (labeled_aspects and output) else None
+        if aspect is not None:
+            # Aspect modu: gerçek eşleşme sayısından P/R/F1.
+            tp = len(aspect["matched_aspect_ids"])
+            precision = tp / aspect["predicted"] if aspect["predicted"] else 0.0
+            recall = tp / aspect["labeled"] if aspect["labeled"] else 0.0
+            f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+            match_mode = "aspect"
+            sample_scores: list[dict[str, Any]] = [
+                {"sample": 1, "labeled": aspect["labeled"], "match_mode": "aspect", "f1": round(f1, 4)}
+            ]
+        else:
+            labels = [int(labeled)] + [int(x) for x in (extra_labels or []) if isinstance(x, int) and x >= 0]
+            per_label = [_proxy_f1(predicted, lab) for lab in labels]
+            precision = sum(p for p, _, _ in per_label) / len(per_label)
+            recall = sum(r for _, r, _ in per_label) / len(per_label)
+            f1 = sum(f for _, _, f in per_label) / len(per_label)
+            match_mode = "count-proxy"
+            sample_scores = [
+                {
+                    "sample": i + 1,
+                    "labeled": lab,
+                    "match_mode": "count-proxy",
+                    "precision": round(p, 4),
+                    "recall": round(r, 4),
+                    "f1": round(f, 4),
+                }
+                for i, (lab, (p, r, f)) in enumerate(zip(labels, per_label))
+            ]
         criteria = [
             _evaluator.evaluate_criterion("valid_schema", CriterionPolicy.REQUIRED, schema_ok, True, "json_schema"),
             _evaluator.evaluate_criterion("conflict_f1", CriterionPolicy.REQUIRED, round(f1, 4), threshold, "labeled_f1"),
@@ -503,12 +691,17 @@ def score_output(
             "predicted_conflicts": predicted,
             "labeled_conflicts": labeled,
             "label_mode": "declared",
+            "match_mode": match_mode,
+            "sample_scores": sample_scores,
             "precision": round(precision, 4),
             "recall": round(recall, 4),
             "conflict_f1": round(f1, 4),
             "eligible": _evaluator.check_hard_gates(criteria),
             "criteria": [c.model_dump(mode="json") for c in criteria],
         }
+        if aspect is not None:
+            result["aspect_match"] = aspect
+            result["labeled_aspects"] = aspect["labeled"]
     term = (acceptance_rule or {}).get("mandatoryFailure")
     if term:
         # Gece döngüsü: frontend çoklu hard-gate seçimini ", " ile birleştirip
@@ -654,7 +847,36 @@ def run_worker(
         max_calls=40,
         watchdog_seconds=600,
     )
+
+    # B kapanışı — gerçek SDK koşumu: manifest "sdk-integration" diyor ve pilot
+    # ortamı hazırsa tekrar pilot venv'inde GERÇEK SDK orkestrasyonuyla koşar.
+    # Ortam hazır değilse koşum asla "sdk" gibi gösterilmez: `sdk.fallback`
+    # olayı gerekçesiyle kaydedilir ve referans işçi yoluyla devam edilir.
+    _sdk_fallback_reason: str | None = None
+    if (
+        source is None
+        and not (cancel_flag is not None and cancel_flag.is_set())
+        and sdk_executor.wants_sdk(framework_id, source)
+    ):
+        sdk_outcome = sdk_executor.run_sdk_repetition(
+            framework_id=framework_id,
+            run_id=spec.run_id,
+            experiment_id=experiment_id,
+            candidate_id=candidate_id,
+            repetition=repetition,
+            input_ref=input_ref,
+            watchdog_seconds=float(spec.watchdog_seconds),
+            on_event=on_event,
+        )
+        if sdk_outcome["status"] == "done":
+            return sdk_outcome["result"]
+        _sdk_fallback_reason = str(sdk_outcome.get("reason", "SDK yolu kullanılamadı"))
+
     events: list[dict[str, Any]] = []
+    if _sdk_fallback_reason:
+        events.append(
+            {"seq": 0, "type": "sdk.fallback", "payload": {"reason": _sdk_fallback_reason, "framework_id": framework_id}}
+        )
 
     def sink(event: ArenaEvent) -> None:
         record = {"seq": event.seq, "type": event.type, "payload": event.payload}
@@ -697,7 +919,15 @@ def run_worker(
     duration_ms = (time.perf_counter() - started) * 1000
     # Exact token usage for this run, straight from the canonical gateway ledger (ADR-0006).
     usage = get_gateway().run_usage(spec.run_id)
-    return {"output": output, "events": events, "error": error, "duration_ms": duration_ms, "usage": usage}
+    return {
+        "output": output,
+        "events": events,
+        "error": error,
+        "duration_ms": duration_ms,
+        "usage": usage,
+        # B kapanışı: yürütme modu dürüstçe raporlanır (karşılaştırma/UI bunu gösterir).
+        "execution_mode": "reference",
+    }
 
 
 def smoke_test(framework_id: str) -> dict[str, Any]:

@@ -34,6 +34,24 @@ export function ToastHost() {
   // bekleyen setTimeout'lar temizlenir (montajdan çıkmış bileşende setState olmaz).
   const timers = useRef(new Map<number, number>());
 
+  // Bildirim üzerine gelinince/seçim yapılırken kapanma durur; imleç ayrılınca yeniden başlar.
+  const cancelTimer = (id: number) => {
+    const handle = timers.current.get(id);
+    if (handle !== undefined) window.clearTimeout(handle);
+    timers.current.delete(id);
+  };
+  const schedule = (id: number) => {
+    cancelTimer(id);
+    timers.current.set(
+      id,
+      window.setTimeout(() => {
+        timers.current.delete(id);
+        setItems((prev) => prev.filter((x) => x.id !== id));
+      }, TOAST_LIFETIME_MS),
+    );
+  };
+  const copy = (text: string) => void navigator.clipboard?.writeText(text).catch(() => undefined);
+
   useEffect(() => {
     const onNotice: Listener = (item) => {
       // Fazla bildirim birikirse en eskisini düşür (en fazla MAX_VISIBLE görünür).
@@ -41,11 +59,7 @@ export function ToastHost() {
         const next = [...prev, item];
         return next.length > MAX_VISIBLE ? next.slice(next.length - MAX_VISIBLE) : next;
       });
-      const handle = window.setTimeout(() => {
-        timers.current.delete(item.id);
-        setItems((prev) => prev.filter((x) => x.id !== item.id));
-      }, TOAST_LIFETIME_MS);
-      timers.current.set(item.id, handle);
+      schedule(item.id);
     };
     listeners.add(onNotice);
     return () => {
@@ -68,6 +82,8 @@ export function ToastHost() {
           key={item.id}
           role="status"
           className="arena-toast"
+          onMouseEnter={() => cancelTimer(item.id)}
+          onMouseLeave={() => { if (!window.getSelection()?.toString()) schedule(item.id); }}
           style={{
             display: "flex",
             alignItems: "flex-start",
@@ -81,10 +97,21 @@ export function ToastHost() {
             fontSize: 12.5,
             color: THEME.text,
             lineHeight: 1.5,
+            userSelect: "text",
+            cursor: "text",
           }}
         >
           <span aria-hidden="true" style={{ flexShrink: 0 }}>{item.kind === "error" ? "⚠️" : "ℹ️"}</span>
           <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{item.text}</span>
+          <button
+            type="button"
+            aria-label={t("Kopyala")}
+            title={t("Kopyala")}
+            onClick={() => copy(item.text)}
+            style={{ background: "none", border: 0, color: THEME.muted, cursor: "pointer", fontSize: 12, lineHeight: 1, padding: 2, flexShrink: 0 }}
+          >
+            ⧉
+          </button>
           <button
             type="button"
             aria-label={t("Kapat")}

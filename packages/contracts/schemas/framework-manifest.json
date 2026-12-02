@@ -34,7 +34,7 @@
       "type": "object",
       "properties": {
         "sbom_ref": { "type": "string" },
-        "scan_status": { "type": "string", "enum": ["passed", "failed", "warning"] }
+        "scan_status": { "type": "string", "enum": ["passed", "failed", "warning", "not_scanned"] }
       }
     },
     "status": {

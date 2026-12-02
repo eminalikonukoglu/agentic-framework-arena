@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from arena_contracts import UsageRecord, UsageSource
+from arena_gateway.domain.pricing import cost_allowed_for_source, estimate_cost_usd
 from arena_kernel.ids import generate_id
 
 
@@ -51,6 +52,16 @@ class UsageLedger:
         # Total is strictly prompt + completion tokens
         calculated_total = usage.prompt_tokens + usage.completion_tokens
 
+        # A1 kapanışı: şema ``cost`` alanını tasarlamıştı, hiçbir kod doldurmuyordu.
+        # Maliyet yalnız GÜVENİLİR token kaynağında hesaplanır (katalog tahmini);
+        # mock/estimated token ile maliyet üretilmez — yanlış kesinlik olmasın.
+        cost = usage.cost
+        source_value = (
+            usage.usage_source.value if isinstance(usage.usage_source, UsageSource) else str(usage.usage_source)
+        )
+        if cost is None and cost_allowed_for_source(source_value):
+            cost = estimate_cost_usd(model, usage.prompt_tokens, usage.completion_tokens)
+
         record = PhysicalRequestRecord(
             request_id=generate_id("req"),
             run_id=run_id,
@@ -62,7 +73,7 @@ class UsageLedger:
             reasoning_tokens=usage.reasoning_tokens,
             cached_prompt_tokens=usage.cached_prompt_tokens,
             usage_source=usage.usage_source,
-            cost=usage.cost,
+            cost=cost,
             timestamp=datetime.now(timezone.utc),
         )
         self._records.append(record)
@@ -108,6 +119,45 @@ class UsageLedger:
         koşuların gerçek LLM maliyetini ölçmek için önce/sonra kamera kullanılır."""
         return self._aggregate(self._records)
 
+    def delta_totals(self, before_count: int) -> dict[str, Any]:
+        """Bir önceki anlık görüntüden (istek sayısı) sonra düşen kayıtların toplamı.
+
+        Global toplam karışık kaynaklar içerdiğinden (/verify öncesi koşular),
+        smoke çağrısının KENDİ kullanım kaynağını dürüst raporlamak için delta
+        penceresi gerekir. ``before_count`` = o andaki ``requests_count``.
+        """
+        return self._aggregate(self._records[max(0, before_count):])
+
+    def export_records(self, run_id: str) -> list[dict[str, Any]]:
+        """Bir koşunun fiziksel istek kayıtlarını taşınabilir dikte olarak döndürür.
+
+        B kapanışı: alt süreçte (SDK köprüsü) koşan worker'ın kendi ledger'ı
+        process-local'dır; ana süreç bu satırları ``record_request`` ile kendi
+        kanonik ledger'ına aynı run_id altında işler (kaynak dürüst etiketle).
+        """
+        rows: list[dict[str, Any]] = []
+        for record in self._records:
+            if record.run_id != run_id:
+                continue
+            rows.append(
+                {
+                    "run_id": record.run_id,
+                    "phase": record.phase,
+                    "model": record.model,
+                    "prompt_tokens": record.prompt_tokens,
+                    "completion_tokens": record.completion_tokens,
+                    "reasoning_tokens": record.reasoning_tokens,
+                    "cached_prompt_tokens": record.cached_prompt_tokens,
+                    "usage_source": (
+                        record.usage_source.value
+                        if isinstance(record.usage_source, UsageSource)
+                        else str(record.usage_source)
+                    ),
+                    "cost": record.cost,
+                }
+            )
+        return rows
+
     @staticmethod
     def _aggregate(records: list[PhysicalRequestRecord]) -> dict[str, Any]:
         run_records = records
@@ -124,6 +174,22 @@ class UsageLedger:
         else:
             usage_source = "mixed"
 
+        # A1 kapanışı: maliyet agregasyonu. Kısmi kapsam yalan söylemez —
+        # bazı isteklerin fiyatı bilinmiyorsa toplam None döner.
+        priced = [r for r in run_records if r.cost is not None]
+        if not run_records:
+            cost_total: float | None = None
+            cost_source = None
+        elif len(priced) == len(run_records):
+            cost_total = round(sum(r.cost for r in priced), 6)
+            cost_source = "catalog_estimate"
+        elif priced:
+            cost_total = None
+            cost_source = "partial_coverage"
+        else:
+            cost_total = None
+            cost_source = "unavailable"
+
         return {
             "requests_count": len(run_records),
             "prompt_tokens": total_prompt,
@@ -132,4 +198,7 @@ class UsageLedger:
             "reasoning_tokens": total_reasoning,
             "cached_prompt_tokens": total_cached,
             "usage_source": usage_source,
+            "cost_usd_estimate": cost_total,
+            "cost_source": cost_source,
+            "currency": "USD" if cost_total is not None else None,
         }

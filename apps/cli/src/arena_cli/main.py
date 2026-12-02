@@ -66,14 +66,24 @@ DEFAULT_API = "http://127.0.0.1:8080"
 
 
 def _request(method: str, path: str, *, json_body: dict | None = None) -> tuple[int, dict | list]:
-    """Tiny stdlib HTTP client — keeps the CLI dependency-free (click/pyyaml only)."""
+    """Tiny stdlib HTTP client — keeps the CLI dependency-free (click/pyyaml only).
+
+    Deployment uyumu (denetim bulgusu): API adresi ``ARENA_API_URL`` ile,
+    opt-in token auth'u (``ARENA_API_TOKEN``) ise Bearer başlığıyla desteklenir;
+    aksi halde token açıkken her CLI komutu 401 alırdı.
+    """
     import json as _json
+    import os
     import urllib.error
     import urllib.request
 
-    url = f"{DEFAULT_API}{path}"
+    base = os.environ.get("ARENA_API_URL", "").strip().rstrip("/") or DEFAULT_API
+    url = f"{base}{path}"
     data = _json.dumps(json_body).encode("utf-8") if json_body is not None else None
     headers = {"Content-Type": "application/json"} if data is not None else {}
+    token = os.environ.get("ARENA_API_TOKEN", "").strip()
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=180) as response:

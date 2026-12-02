@@ -31,6 +31,79 @@ interface SpecTask {
   benchmarkPlan?: BenchmarkPlan;
 }
 
+const SEVERITY_COLOR: Record<string, string> = {
+  blocker: "var(--danger, #e5484d)",
+  major: "var(--accent-amber-ink)",
+  minor: "var(--text-muted)",
+};
+
+/** D8: alan-uzmanı inceleme kartı — üretim sonrası gereksinim denetimi. */
+function ExpertReviewCard({ review, refineNote, codeSource }: { review: import("../api/client").ExpertReview | null; refineNote: string; codeSource: string }) {
+  const { t } = useI18n();
+  const reviewNote = review?.mode === "unavailable"
+    ? t("Uzman incelemesi yapılamadı") + (review.reason ? `: ${review.reason}` : "")
+    : null;
+  if (!review && codeSource !== "agent-refined" && !refineNote) return null;
+  return (
+    <section
+      aria-label={t("Uzman İncelemesi")}
+      style={{
+        margin: "12px 16px 16px",
+        padding: "12px 14px",
+        border: `1px solid ${THEME.line}`,
+        borderLeft: `3px solid ${review?.verdict === "approved" ? THEME.green : review?.verdict === "needs_revision" ? THEME.amber : THEME.line}`,
+        borderRadius: 8,
+        backgroundColor: THEME.panelAlt,
+      }}
+    >
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <span style={{ fontSize: 11, fontWeight: 700, color: THEME.cyan, textTransform: "uppercase", letterSpacing: "0.09em" }}>🤖 {t("Uzman İncelemesi")}</span>
+        {review?.verdict === "approved" && (
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: THEME.green }}>✓ {t("Gereksinimlere uygun")}</span>
+        )}
+        {review?.verdict === "needs_revision" && (
+          <span style={{ fontSize: 11.5, fontWeight: 700, color: THEME.amber }}>⚠ {t("Revizyon gerekliydi")}{(review.repair_rounds ?? 0) > 0 ? ` · ${t("düzeltme turu uygulandı")}` : ""}</span>
+        )}
+        {codeSource === "agent-refined" && (
+          <span style={{ fontSize: 11, color: THEME.purple }}>◈ {t("İşçi kodu ajanla üretildi")}</span>
+        )}
+      </div>
+      {reviewNote && <p style={{ margin: "8px 0 0", fontSize: 12, color: THEME.muted }}>{reviewNote}</p>}
+      {!reviewNote && refineNote && codeSource !== "agent-refined" && (
+        <p style={{ margin: "8px 0 0", fontSize: 12, color: THEME.muted }}>
+          {t("Ajan üretimi referans iskeletle sınırlı kaldı")}{refineNote ? `: ${refineNote}` : ""}
+        </p>
+      )}
+      {review?.summary && <p style={{ margin: "8px 0 0", fontSize: 12.5, lineHeight: 1.5 }}>{review.summary}</p>}
+      {(review?.findings?.length ?? 0) > 0 && (
+        <ul style={{ margin: "8px 0 0", paddingLeft: 18, display: "grid", gap: 4, fontSize: 12, lineHeight: 1.5 }}>
+          {review!.findings!.map((finding, index) => (
+            <li key={index} style={{ overflowWrap: "anywhere" }}>
+              <span style={{ fontWeight: 700, color: SEVERITY_COLOR[finding.severity] ?? SEVERITY_COLOR.minor }}>
+                [{finding.severity}] {finding.area}:
+              </span>{" "}
+              {finding.note}
+            </li>
+          ))}
+        </ul>
+      )}
+      {(review?.coverage?.length ?? 0) > 0 && (
+        <table className="arena-table" style={{ marginTop: 10 }}>
+          <thead><tr><th>{t("Gereksinim")}</th><th>{t("Karşılandı mı?")}</th></tr></thead>
+          <tbody>
+            {review!.coverage!.map((row, index) => (
+              <tr key={index}>
+                <td style={{ overflowWrap: "anywhere" }}>{row.requirement}</td>
+                <td style={{ color: row.covered ? THEME.green : THEME.red, fontWeight: 700 }}>{row.covered ? t("Evet") : t("Hayır")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export function ExecutionArenaPage() {
   const { t, locale } = useI18n();
   const routed = (useLocation().state as { experimentId?: string } | null)?.experimentId;
@@ -160,11 +233,32 @@ export function ExecutionArenaPage() {
   const USAGE_SOURCE_LABEL: Record<string, string> = {
     provider_reported: "Sağlayıcı raporu (tam)",
     derived: "BPE türetilmiş",
-    measured: "Mock ölçümü",
+    measured: "Mock ölçümü (eski)",
+    mock: "Mock (yaklaşık sayım)",
     estimated: "Tahminî",
     mixed: "Karışık",
     none: "Kayıt yok",
   };
+  // Mock koşum bandı: tüm adaylar yerleşik mock model ile koştuysa bunu AÇIKÇA
+  // söyle (denetim bulgusu: model id + usage etiketi dolaylı kalıyordu).
+  const mockRun = candidates.length > 0
+    && candidates.every((c) => !c.usage || c.usage.source === "mock" || c.usage.source === "measured");
+  const anyInexact = candidates.some((c) => c.usage?.exact === false);
+  // Dürüstlük notu: koşum kodu ve inceleme kapsamı gerçeği yansıtsın —
+  // karışık grupta "her aday ajan üretimi" genellemesi YANILTICIYDI.
+  const refinedCount = candidates.filter((c) => c.code_source === "agent-refined").length;
+  const reviewedCount = candidates.filter((c) => c.expert_review != null).length;
+  const allRefined = candidates.length > 0 && refinedCount === candidates.length;
+  const allReviewed = candidates.length > 0 && reviewedCount === candidates.length;
+  const honestNote = !allRefined && refinedCount === 0
+    ? "Bu koşular referans işçi simülasyonuyla yürütülür; gerçek SDK entegrasyonu ADR-004 kapsamındadır."
+    : allRefined && allReviewed
+      ? "Bu koşular, onaylı şartnamenize göre ajanla üretilen framework'e özel işçi koduyla yürütülür; uzman ajan her adayı gereksinimlere göre denetledi."
+      : allRefined
+        ? "Bu koşular ajanla üretilen framework'e özel işçi koduyla yürütülür; ancak uzman incelemesi bazı adaylarda yapılamadı (sağlayıcı/bütçe)."
+        : allReviewed
+          ? "Bu koşuların bir bölümü ajanla üretilen framework'e özel işçi koduyla, kalanı referans işçi simülasyonuyla yürütülür; uzman ajan her adayı gereksinimlere göre denetledi."
+          : "Bu koşuların bir bölümü ajanla üretilen kodla, kalanı referans simülasyonla yürütülür; uzman incelemesi bazı adaylarda yapılamadı (sağlayıcı/bütçe).";
   const totalTokens = candidates.reduce((sum, c) => sum + (c.usage?.total_tokens ?? 0), 0);
   const totalMsgs = telemetry.links.reduce((s, l) => s + l.messages, 0);
   const totalHandoffs = telemetry.links.reduce((s, l) => s + l.handoffs, 0);
@@ -204,7 +298,7 @@ export function ExecutionArenaPage() {
       <PageHeader
         eyebrow={t("AŞAMA 3 · ÇALIŞTIRMA ARENASI VE TELEMETRİ")}
         title={t("Çalıştırma Arenası")}
-        description={t("Her framework'ün yerel işçisi API üzerinden çalıştırılır. İlerleme, usage ledger'dan alınan kesin token kullanımı ve ajan telemetrisi gerçek çalıştırma olaylarından üretilir.")}
+        description={t("Her framework'ün yerel işçisi API üzerinden çalıştırılır. İlerleme, usage ledger kayıtlarındaki token kullanımı ve ajan telemetrisi gerçek çalıştırma olaylarından üretilir; kullanım kaynağı aday bazında gösterilir.")}
         right={
           <>
             <ExperimentPicker list={list} value={expId} onChange={setChosen} />
@@ -215,7 +309,7 @@ export function ExecutionArenaPage() {
               <span style={{ color: THEME.line }}>|</span>
               <span style={{ color: THEME.green, fontWeight: 600 }}>{completedCount} / {candidates.length} {t("Tamamlandı")}</span>
               <span style={{ color: THEME.line }}>|</span>
-              <span>{t("Toplam:")} <strong className="arena-mono" style={{ color: THEME.text }}>{(totalTokens / 1000).toFixed(1)}K</strong></span>
+              <span>{t("Toplam:")} <strong className="arena-mono" style={{ color: THEME.text }} title={anyInexact ? t("Bazı adaylarda kullanım kaynağı kesin değil (mock/tahminî): yaklaşık toplam") : undefined}>{anyInexact ? "~" : ""}{(totalTokens / 1000).toFixed(1)}K</strong></span>
               <span style={{ color: THEME.line }}>|</span>
               <span className="arena-mono" style={{ color: "var(--accent-amber-ink)" }} title={t("Duvar saati süresi: deney başlangıcından bu ana kadar geçen gerçek süre")}>
                 {t("Duvar saati:")} {(elapsedMs / 1000).toFixed(1)} {t("sn")}
@@ -243,6 +337,11 @@ export function ExecutionArenaPage() {
           {t("Kayıtlı son deney artık listede yok; en yeni deneye geçildi.")}
         </p>
       )}
+      {mockRun && (
+        <p role="note" style={{ color: "var(--accent-amber-ink)", margin: 0, fontSize: 12, fontWeight: 600 }}>
+          {t("⚠ Bu koşular yerleşik mock model ile koşuldu: token sayıları yaklaşık sayım, kalite metrikleri simüle modelden gelir. Gerçek model karşılaştırması için ARENA_PROVIDER_* anahtarlarını yapılandırın.")}
+        </p>
+      )}
       {(error || actionError) && <p role="alert" style={{ color: THEME.red }}>{actionError || error}</p>}
       {experiment?.error && <p role="alert" style={{ color: THEME.red }}>{t("Deney hatası: ")}{experiment.error}</p>}
       {experiment && !experiment.fixture?.integrity_verified && experiment.fixture && (
@@ -253,7 +352,7 @@ export function ExecutionArenaPage() {
         <h2 className="arena-card-title" id="run-success-criteria">{t("Görev ve Başarı Kriterleri")}</h2>
         <p>{stripBidi(task?.objective ?? experiment?.objective ?? "")}</p>
         <p style={{ color: THEME.muted, fontSize: 12 }}>
-          {t("Veri seti: ")}{experiment?.fixture?.benchmark_id ?? "doc-review"}{t(" (etiketli çelişki: ")}{experiment?.fixture?.labeled_conflicts ?? "—"}{t(") · ")}
+          {t("Veri seti: ")}{experiment?.fixture?.benchmark_id ?? "—"}{t(" (etiketli çelişki: ")}{experiment?.fixture?.labeled_conflicts ?? "—"}{t(") · ")}
           {t("Kabul eşiği: F1 ≥ ")}{experiment ? experiment.threshold.toFixed(2) : "—"}{t(" · Tekrar: ")}{experiment?.repetitions ?? "—"}
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 14, marginTop: 8, fontSize: 11.5 }}>
@@ -264,9 +363,11 @@ export function ExecutionArenaPage() {
         {task?.successCriteria?.metric ? <SuccessTestFlow criteria={task.successCriteria} benchmark={task.benchmarkPlan} /> : null}
       </section>
 
-      {/* Dürüst konumlandırma (D3 notuyla uyumlu): koşular simülasyon işçisiyle yürütülür. */}
+      {/* Dürüst konumlandırma: koşular hangi kodla yürütüldüyse TAM OLARAK o
+          bildirilir — karışık grup ve incelemesi yapılamayan adaylar için
+          ayrı dürüstlük cümleleri vardır (denetim bulgusu). */}
       <p role="note" style={{ color: THEME.muted, fontSize: 11.5, margin: 0 }}>
-        {t("Bu koşular referans işçi simülasyonuyla yürütülür; gerçek SDK entegrasyonu ADR-004 kapsamındadır.")}
+        {t(honestNote)}
       </p>
 
       <div className="arena-framework-detail-grid">
@@ -298,6 +399,28 @@ export function ExecutionArenaPage() {
                   </span>
                   <small className="arena-mono" style={{ color: THEME.muted, fontSize: 10.5 }}>
                     {c.id ? `#${c.id.slice(-8)}` : "—"} · {c.usage ? `${c.usage.total_tokens.toLocaleString(locale)} tok` : "—"}
+                    {c.code_source === "agent-refined" && (
+                      <span title={t("İşçi kodu onaylı şartnameye göre ajanla üretildi")} style={{ color: THEME.purple, marginLeft: 6 }}>◈ {t("ajan üretimi")}</span>
+                    )}
+                    {c.expert_review?.verdict === "approved" && (
+                      <span title={c.expert_review.summary ?? ""} style={{ color: THEME.green, marginLeft: 6 }}>◆ {t("uzman onaylı")}</span>
+                    )}
+                    {c.expert_review?.verdict === "needs_revision" && (
+                      <span title={c.expert_review.summary ?? ""} style={{ color: THEME.amber, marginLeft: 6 }}>⚠ {t("revizyon gerektirdi")}</span>
+                    )}
+                    {c.execution_mode === "sdk" && (
+                      <span
+                        title={t("Koşu gerçek framework SDK orkestrasyonuyla (pilot venv) yürütüldü; pipeline adımları referans iskeletin aynısıdır")}
+                        style={{ color: THEME.cyan, marginLeft: 6 }}
+                      >
+                        ⚙ {t("SDK koşumu")}
+                      </span>
+                    )}
+                    {c.sdk?.sdk_versions && Object.keys(c.sdk.sdk_versions).length > 0 && (
+                      <span className="arena-mono" title={Object.entries(c.sdk.sdk_versions).map(([k, v]) => `${k} ${v}`).join(", ")} style={{ marginLeft: 4 }}>
+                        {Object.entries(c.sdk.sdk_versions).map(([k, v]) => `${k}@${v}`).join(" ")}
+                      </span>
+                    )}
                   </small>
                   <small className="arena-mono" style={{ fontSize: 10.5, textAlign: "right", fontWeight: 700, color: c.evaluation ? (c.evaluation.eligible ? THEME.green : THEME.red) : THEME.muted }} title={t("Net koşu süresi (işçi süresi; duvar saatinden farklıdır)")}>
                     {c.evaluation ? `${t("TEST")} ${c.evaluation.eligible ? t("GEÇTİ") : t("KALDI")} · F1 ${c.evaluation.conflict_f1.toFixed(2)}` : `${t("Net koşu: ")}${fmtDuration(c.duration_ms)}`}
@@ -359,6 +482,7 @@ export function ExecutionArenaPage() {
                 ))}
               </div>
               {selected.error && <p role="alert" style={{ color: THEME.red, padding: "0 16px" }}>{t("Hata: ")}{selected.error}</p>}
+              <ExpertReviewCard review={selected.expert_review ?? null} refineNote={selected.refine_note ?? ""} codeSource={selected.code_source ?? ""} />
             </section>
 
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 10, marginBottom: 14 }}>

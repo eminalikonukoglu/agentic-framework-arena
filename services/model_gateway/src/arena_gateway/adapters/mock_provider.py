@@ -6,6 +6,8 @@ from typing import Any
 from arena_contracts import CapabilityStatus, UsageRecord, UsageSource
 from arena_kernel.ids import generate_id
 
+from ..domain.token_counter import count_tokens, token_counter_available
+
 _DATE_RE = re.compile(r"\b\d{1,2}\s+[A-ZÇĞİÖŞÜ][a-zçğıöşü]+\s+\d{4}\b")
 _MONEY_RE = re.compile(r"\d[\d.,]*\s*(?:USD|EUR|TRY|TL)\b", re.IGNORECASE)
 
@@ -72,20 +74,27 @@ class MockProvider:
             content = "Analiz tamamlandı. Çelişkiler tespit edildi."
 
         prompt_text = "".join(str(m.get("content", "")) for m in messages)
-        prompt_tokens = max(10, len(prompt_text.split()))
-        completion_tokens = 25
+        # Mock hiçbir gerçek token üretmez: BPE tokenlaştırıcı varsa UYGULAMA
+        # GÖRÜNÜMÜNE yakın yaklaşık sayım, yoksa kaba kelime sayımı kullanılır.
+        # Sabit 25/5 değerleri içerikten bağımsız uydurma sayaçtı (denetim bulgusu).
+        if token_counter_available():
+            prompt_tokens = count_tokens(prompt_text)
+            completion_tokens = count_tokens(content)
+        else:
+            prompt_tokens = max(10, len(prompt_text.split()))
+            completion_tokens = max(1, len(content.split()))
         total_tokens = prompt_tokens + completion_tokens
 
         usage = UsageRecord(
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
-            reasoning_tokens=5,  # Sub-category
+            reasoning_tokens=0,  # mock'ta ayrı reasoning akışı üretilmez
             cached_prompt_tokens=0,
-            # F-36: the offline mock measures its own (deterministic) physical calls —
-            # claiming PROVIDER_REPORTED overstated the source. "measured" is exact
-            # and already part of EXACT_USAGE_SOURCES.
-            usage_source=UsageSource.MEASURED,
+            # F-36 (güncel): mock kendi deterministik davranışını biliyor, ama bu
+            # sayılar sağlayıcı raporu DEĞİL yaklaşık sayaçtır — "measured/exact"
+            # iddiası abartıydı. Dürüst kaynak: "mock" (EXACT_USAGE_SOURCES dışı).
+            usage_source=UsageSource.MOCK,
         )
 
         return {

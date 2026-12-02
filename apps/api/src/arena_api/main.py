@@ -22,6 +22,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from arena_api import runner
 from arena_api import pipeline_agent
+from arena_api import expert_agent
 from arena_api.experiments import (
     DEFAULT_THRESHOLD,
     MAX_REPETITIONS,
@@ -30,6 +31,7 @@ from arena_api.experiments import (
     now_iso,
 )
 from arena_api.task_design import router as task_design_router
+from arena_api.design_assist import router as design_assist_router
 from arena_artifact_exporter.domain.exporter import ArtifactExporter
 from arena_gateway.runtime import get_gateway
 from arena_gateway.domain.policy import PolicyEngine
@@ -50,6 +52,10 @@ logger = get_logger("arena.api")
 ROOT = runner.ROOT
 MAX_BODY_BYTES = 256 * 1024  # F-15: hard cap for request bodies (specs carry task_data)
 WEIGHT_KEYS = ("quality", "speed", "token", "reliability")
+# D8: build aşamasında TEK adayın (üretim + inceleme + düzeltme turu) toplam
+# ajan bütçesi. Sağlayıcı yavaşsa da zincir sonsuz sürmez; kalan aşamalar
+# dürüst "budget" gerekçesiyle atlanır.
+_CANDIDATE_STAGE_BUDGET_SECONDS = 300.0
 
 # [10-02] Opt-in Bearer token: unset/boş = kapalı (geriye-dönük uyumlu);
 # set edildiğinde tüm iş uçları Authorization: Bearer ister. Değer create_app
@@ -109,6 +115,25 @@ def _fixture_state_safe() -> dict[str, Any]:
         }
 
 
+def _smoke_note(delta: dict[str, Any]) -> str:
+    """Smoke testinin kullanım kaynağına göre dürüst not metni.
+
+    Mock çağrılar da ledger'a yazılır; bu yüzden not "istek oldu mu" değil
+    "hangi tür model çağrısı yapıldı" sorusunu yanıtlamalı — aksi halde
+    anahtarsız sistemde "gerçek LLM çağrısı yaptı" yalanı üretilir.
+    """
+    if delta["requests_count"] <= 0:
+        return "Bu doğrulama model çağrısı yapmadı."
+    source = delta.get("usage_source", "unknown")
+    if source == "mock":
+        return "Bu doğrulama mock model ile koştu — gerçek LLM çağrısı yapılmadı."
+    if source in ("provider_reported", "derived", "estimated"):
+        return "Bu doğrulama gerçek LLM çağrıları yaptı (smoke testi) — maliyet yukarıda."
+    if source == "mixed":
+        return "Bu doğrulama model çağrıları yaptı; kaynaklar karışık (gerçek ve/veya mock) — ayrıntı yukarıda."
+    return f"Bu doğrulama model çağrıları yaptı (kaynak: {source})."
+
+
 def create_app() -> FastAPI:
     """Create and configure the main FastAPI control plane application."""
     configure_logging()
@@ -118,6 +143,7 @@ def create_app() -> FastAPI:
         description="REST Control Plane for Agentic Framework Arena",
     )
     app.include_router(task_design_router)
+    app.include_router(design_assist_router)
 
     app.add_middleware(
         CORSMiddleware,
@@ -270,6 +296,8 @@ def create_app() -> FastAPI:
             status_code = status.HTTP_409_CONFLICT
         elif exc.code == "CANCEL_PENDING":  # Faz 3.7: cancel wins over pause/resume
             status_code = status.HTTP_409_CONFLICT
+        elif exc.code == "CRITERIA_STALE":  # D7: onay kriterleri artık güncel değil → çelişki
+            status_code = status.HTTP_409_CONFLICT
         return _error_envelope(request, exc, status_code)
 
     @app.exception_handler(RequestValidationError)
@@ -412,6 +440,12 @@ def create_app() -> FastAPI:
     class CreateSpecRequest(BaseModel):
         task_data: dict[str, Any]
 
+    class ApproveSpecRequest(BaseModel):
+        # Onay = KABUL KRİTERLERİ onayı: istemci, kullanıcıya gösterilen kriter
+        # kümesini onay isteğiyle geri gönderir; şartnamedeki kümeyle birebir
+        # eşleşmezse onay reddedilir (görselden bağımsız, kanıtlanabilir bağ).
+        criteria: dict[str, Any] | None = None
+
     class CreateExperimentRequest(BaseModel):
         spec_id: str
         model_snapshot: str = "selected-model-v1"
@@ -458,7 +492,9 @@ def create_app() -> FastAPI:
             "fixture": fixture,
             "design_model_configured": bool(os.getenv("ARENA_DESIGN_MODEL") and os.getenv("ARENA_DESIGN_API_KEY")),
             "experiments": len(state.experiments),
-            "executor": "native-worker-skeleton",
+            # Dürüst etiket (denetim bulgusu): "native-worker" iması taşıyordu;
+            # koşular referans işçi simülasyonuyla yürütülür (manifest'lerle tutarlı).
+            "executor": "reference-worker-simulation",
             "token_usage": usage_totals,
             # F-06: the REAL model id every pipeline runs on (UI reads this, not model_snapshot).
             "model_id": locked_model_id,
@@ -514,8 +550,28 @@ def create_app() -> FastAPI:
             raise ResourceNotFoundError("TaskSpec", spec_id)
         return spec
 
+    # ---- Kabul kriteri onayı (D7) -------------------------------------------------
+    # Onayın ANLAMI "bu kabul kriterleriyle çalış": şartnamedeki kriter taşıyıcı
+    # alanlar tek kanonik kümede toplanır; onay anında özeti saklanır, deney
+    # açılışında kümenin hâlâ aynı olduğu kanıtlanır. Kriter onaydan sonra
+    # değişirse deney açılmaz — yeniden onay zorunludur.
+    _CRITERIA_KEYS = (
+        "acceptanceRule",
+        "successCriteria",
+        "benchmarkPlan",
+        "repetitions",
+        "threshold",
+        "expectedConflicts",
+        "uploads",
+    )
+
+    def _criteria_subset(task_data: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(task_data, dict):
+            return {}
+        return {key: task_data[key] for key in _CRITERIA_KEYS if key in task_data and task_data[key] is not None}
+
     @app.post("/v1/specs/{spec_id}/approve")
-    async def approve_spec(spec_id: str, expected_hash: str) -> dict[str, Any]:
+    async def approve_spec(spec_id: str, expected_hash: str, body: ApproveSpecRequest | None = None) -> dict[str, Any]:
         spec = state.specs.get(spec_id)
         if not spec:
             raise ResourceNotFoundError("TaskSpec", spec_id)
@@ -527,8 +583,26 @@ def create_app() -> FastAPI:
                 details={"provided": expected_hash, "expected": spec["spec_hash"]},
                 retryable=False,
             )
+        subset = _criteria_subset(spec["task_data"])
+        if body is not None and body.criteria is not None:
+            provided = _criteria_subset(body.criteria if isinstance(body.criteria, dict) else {})
+            provided_hash = canonical_json_hash(provided)
+            subset_hash = canonical_json_hash(subset)
+            if provided_hash != subset_hash:
+                raise ArenaError(
+                    code="CRITERIA_MISMATCH",
+                    message=(
+                        "Onaylanan kabul kriterleri şartnamedeki kriterlerle eşleşmiyor; "
+                        "kriter adımına dönüp güncel kriterleri onaylayın."
+                    ),
+                    details={"approved_criteria_hash": provided_hash, "spec_criteria_hash": subset_hash},
+                    retryable=False,
+                )
         spec["status"] = "approved"
         spec["approved_at"] = now_iso()
+        # Kriter kanıtı: onay anındaki kriter kümesinin kanonik özeti. Eski
+        # onaylanmış kayıtlarda alan yoksa da burada doldurulur (idempotent onay).
+        spec["criteria_hash"] = canonical_json_hash(subset)
         # REV-3 D6: onay kritik eşik — debounced persist penceresini kapat.
         state.flush_now()
         return spec
@@ -658,19 +732,18 @@ def create_app() -> FastAPI:
         gateway = get_gateway()
         before = gateway.ledger.snapshot_totals()
         smoke = await asyncio.to_thread(runner.smoke_test, framework_id)
-        after = gateway.ledger.snapshot_totals()
         # K3/[5-05]: smoke'ın GERÇEK LLM maliyeti artık yanıtta — token'lar
         # dashboard'a yansımasa da çağıran herkes bunu görür ve denetleyebilir.
+        # Delta penceresi: global toplam önceki koşularla karışık kaynaklı
+        # olabileceğinden smoke'ın KENDİ kaynağı dürüst sınıflandırılır
+        # (denetim bulgusu: mock modda "gerçek LLM çağrısı yaptı" yalanı).
+        delta = gateway.ledger.delta_totals(before["requests_count"])
         llm_usage = {
-            "requests": max(0, after["requests_count"] - before["requests_count"]),
-            "total_tokens": max(0, after["total_tokens"] - before["total_tokens"]),
-            "cached_prompt_tokens": max(0, after["cached_prompt_tokens"] - before["cached_prompt_tokens"]),
-            "usage_source": after["usage_source"] if after["requests_count"] > before["requests_count"] else "none",
-            "note": (
-                "Bu doğrulama gerçek LLM çağrıları yaptı (smoke testi) — maliyet yukarıda."
-                if after["requests_count"] > before["requests_count"]
-                else "Bu doğrulama gerçek LLM çağırmadı (mock/yerel koşu)."
-            ),
+            "requests": delta["requests_count"],
+            "total_tokens": delta["total_tokens"],
+            "cached_prompt_tokens": delta["cached_prompt_tokens"],
+            "usage_source": delta["usage_source"],
+            "note": _smoke_note(delta),
         }
         verified = not errors and smoke["passed"]
         return {
@@ -809,6 +882,27 @@ def create_app() -> FastAPI:
         if spec["status"] != "approved":
             raise SpecNotApprovedError(req.spec_id)
 
+        # D7: onay KABUL KRİTERLERİ onayıdır. Onay anındaki kriter kümesi
+        # saklanmıştır; şartnamedeki kriterler o andan sonra değiştiyse deney
+        # açılmaz — kullanıcı kriterleri yeniden onaylamak zorundadır.
+        task = spec["task_data"]
+        approved_criteria_hash = spec.get("criteria_hash")
+        if approved_criteria_hash:
+            current_criteria_hash = canonical_json_hash(_criteria_subset(task))
+            if current_criteria_hash != approved_criteria_hash:
+                raise ArenaError(
+                    code="CRITERIA_STALE",
+                    message=(
+                        "Kabul kriterleri onaydan sonra değişti; kriter adımından "
+                        "güncel kriterleri yeniden onaylayın."
+                    ),
+                    details={
+                        "approved_criteria_hash": approved_criteria_hash,
+                        "current_criteria_hash": current_criteria_hash,
+                    },
+                    retryable=False,
+                )
+
         # F-06: enforce the single-model lock. The UI's default sentinel is accepted
         # and normalized to the locked model; any explicit override is a 403.
         requested_model = (req.model_snapshot or "").strip()
@@ -816,7 +910,6 @@ def create_app() -> FastAPI:
             requested_model = locked_model_id
         policy_engine.enforce_model_lock(requested_model)
 
-        task = spec["task_data"]
         try:
             repetitions = max(1, min(MAX_REPETITIONS, int(task.get("repetitions") or 1)))
         except (TypeError, ValueError) as exc:
@@ -932,16 +1025,44 @@ def create_app() -> FastAPI:
             )
         ids = state.build(exp, list(dict.fromkeys(frameworks)))
 
-        async def _refine_candidates() -> dict[str, Any]:
-            """Her adayı, o framework'ün beceri paketini taşıyan ajanla zenginleştir.
+        # D7/D8: üretim VE uzman incelemesi onaylı şartnamenin TAM gereksinim
+        # kümesiyle beslenir — yalnız amaç metni değil: kapsam yanıtları, görev
+        # akışı, kabul kriteri planı ve beyanlı etiket. Böylece üretilen kod
+        # "isteklere göre" üretilir ve "isteklere göre" denetlenir.
+        requirements = {
+            "objective": exp.get("objective", ""),
+            "scope": spec_data.get("scope") or [],
+            "scopeInstruction": spec_data.get("scopeInstruction") or "",
+            "taskFlow": spec_data.get("taskFlow"),
+            "benchmarkPlan": spec_data.get("benchmarkPlan"),
+            "successCriteria": spec_data.get("successCriteria"),
+            "acceptanceRule": exp.get("acceptance_rule"),
+            "threshold": exp.get("threshold"),
+            "expectedConflicts": exp.get("expected_conflicts"),
+            "uploads": [u.get("filename") for u in exp.get("uploads") or []],
+        }
 
-            Zenginleştirme BAŞARISIZ olursa aday referans iskeletle kalır ve
-            nedeni hem aday kaydına (``refine_note``) hem olay akışına yazılır —
-            sessiz taklit yoktur. Ajan çağrıları da 5 eşzamanlıyla sınırlıdır.
+        async def _refine_candidates() -> dict[str, Any]:
+            """Her aday İKİ ajan geçişinden geçer: üretim + uzman incelemesi.
+
+            1. Üretim: framework'ün beceri paketini taşıyan ajan, referans
+               iskeleti görev gereksinimlerine göre gerçek, framework'e özgü
+               işçi koduna dönüştürür (derleme + giriş noktası + watchdog +
+               I/O sözleşmesi doğrulaması; geçmezse iskelet dürüstçe kalır).
+            2. Uzman incelemesi: alan-uzmanı ajan üretilen kodu onaylı
+               gereksinimlere karşı denetler (verdict + bulgular + karşılama
+               tablosu). BLOCKER bulgusu varsa TEK düzeltme turu: ajan
+               bulguları gidererek yeniden üretir, sonuç yeniden inceletilir.
+            Her sonuç aday kaydına ve olay akışına yazılır — sessiz taklit yok.
+            Ajan çağrıları 5 eşzamanlıyla sınırlıdır; aday başına toplam aşama
+            bütçesi (_CANDIDATE_STAGE_BUDGET_SECONDS) patholojik sağlayıcıları
+            kırpılır.
             """
             sem = asyncio.Semaphore(5)
             objective = exp.get("objective", "")
+            loop = asyncio.get_running_loop()
             tallies = {"refined": 0, "fallback": 0}
+            review_tallies = {"reviewed": 0, "approved": 0, "needs_revision": 0, "repaired": 0, "unavailable": 0}
 
             async def _one(cid: str) -> None:
                 cand = state.candidates.get(cid)
@@ -956,10 +1077,30 @@ def create_app() -> FastAPI:
                     state.add_event(exp, fw, "build.refine_fallback", {"reason": str(exc)})
                     tallies["fallback"] += 1
                     return
+                stage_started = loop.time()
+
+                def _stage_over_budget() -> bool:
+                    return loop.time() - stage_started > _CANDIDATE_STAGE_BUDGET_SECONDS
+
                 async with sem:
                     code, why = await pipeline_agent.refine_candidate(
-                        fw, entrypoint, objective, cand["code"]
+                        fw, entrypoint, objective, cand["code"], task_context=requirements
                     )
+                    review: dict[str, Any] | None = None
+                    review_reason = ""
+                    repair_rounds = 0
+                    # Uzman incelemesi: üretilmiş olsun ya da iskelet kalsın,
+                    # kodun gereksinimlere uygunluğu bağımsız ajanla denetlenir.
+                    if not _stage_over_budget():
+                        review, review_reason, code, repair_rounds = await expert_agent.review_and_repair(
+                            fw, requirements, code, cand["code"],
+                            lambda feedback: pipeline_agent.refine_candidate(
+                                fw, entrypoint, objective, cand["code"],
+                                task_context=requirements, feedback=feedback,
+                            ),
+                            _stage_over_budget,
+                        )
+
                 with state.lock:
                     if code is not None:
                         cand["code"] = code
@@ -968,16 +1109,34 @@ def create_app() -> FastAPI:
                     else:
                         cand["code_source"] = "reference-skeleton"
                         cand["refine_note"] = why
+                    if review is not None:
+                        review["repair_rounds"] = repair_rounds
+                        cand["expert_review"] = review
                 if code is not None:
                     tallies["refined"] += 1
                     state.add_event(exp, fw, "build.agent_refined", {})
                 else:
                     tallies["fallback"] += 1
                     state.add_event(exp, fw, "build.refine_fallback", {"reason": why})
+                if review is not None:
+                    review_tallies["reviewed"] += 1
+                    review_tallies[review.get("verdict", "needs_revision")] = review_tallies.get(
+                        review.get("verdict", "needs_revision"), 0
+                    ) + 1
+                    if repair_rounds:
+                        review_tallies["repaired"] += 1
+                    state.add_event(
+                        exp, fw, "build.expert_review",
+                        {"verdict": review.get("verdict"), "findings": len(review.get("findings", [])),
+                         "repair_rounds": repair_rounds},
+                    )
+                else:
+                    review_tallies["unavailable"] += 1
+                    state.add_event(exp, fw, "build.expert_review", {"mode": "unavailable", "reason": review_reason})
 
             await asyncio.gather(*(_one(cid) for cid in ids))
             state.flush_now()
-            return tallies
+            return {**tallies, **{f"expert_{key}": value for key, value in review_tallies.items()}}
 
         if exp.get("refining"):
             raise ArenaError(
@@ -1001,6 +1160,10 @@ def create_app() -> FastAPI:
                 "fallback": 0,
                 "mode": "reference-only",
                 "reason": "ARENA_DESIGN sağlayıcısı yapılandırılmadı veya ARENA_AGENT_BUILD=0",
+                "expert_reviewed": 0,
+                "expert_unavailable": len(ids),
+                "expert_mode": "unavailable",
+                "expert_reason": "ARENA_DESIGN sağlayıcısı yapılandırılmadı veya ARENA_AGENT_BUILD=0",
             }
         return {
             "experiment_id": exp_id,
@@ -1068,14 +1231,20 @@ def create_app() -> FastAPI:
                 "measured": can.get("measured"),
                 "duration_ms": can.get("duration_ms"),
                 "telemetry": can["telemetry"],
+                # B kapanışı: adayın gerçek yürütme modu karşılaştırmada görünür.
+                "execution_mode": can.get("execution_mode", "reference"),
             })
+        modes = {row["execution_mode"] for row in comparisons}
+        execution_label = (
+            "sdk" if modes == {"sdk"} else ("reference_worker" if modes <= {"reference"} else "mixed")
+        )
         return {
             "experiment_id": exp_id,
             "status": exp["status"],
             "objective": exp.get("objective", ""),
             "threshold": exp["threshold"],
             "repetitions": exp["repetitions"],
-            "execution": "reference_worker",
+            "execution": execution_label,
             "fixture": exp.get("fixture"),
             "usage_totals": state.usage_totals_for(exp),
             "comparisons": comparisons,
@@ -1084,15 +1253,21 @@ def create_app() -> FastAPI:
     @app.get("/v1/experiments/{exp_id}/report.md")
     async def download_experiment_report(exp_id: str) -> Response:
         comparison = await get_experiment_comparison(exp_id)
+        execution = comparison.get("execution", "reference_worker")
+        mode_line = {
+            "sdk": "Execution mode: real framework SDK orchestration (langgraph / google-adk; pipeline steps identical to the reference skeleton).",
+            "reference_worker": "Execution mode: reference worker simulation.",
+            "mixed": "Execution mode: MIXED — some frameworks ran on real SDK orchestration, others on the reference worker simulation (see per-framework mode below).",
+        }.get(execution, "Execution mode: reference worker simulation.")
         lines = [
             "# AFA reference experiment",
             "",
-            "Execution mode: reference worker simulation.",
+            mode_line,
             "",
             f"Planned repetitions per framework: {comparison['repetitions']}",
             "",
-            "| Framework | Status | Successful executions / attempted | Median ms (successful) | Token source |",
-            "| --- | --- | --- | --- | --- |",
+            "| Framework | Mode | Status | Successful executions / attempted | Median ms (successful) | Token source | Cost (USD, catalog est.) |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
         for row in comparison["comparisons"]:
             measured = row["measured"] or {}
@@ -1101,9 +1276,11 @@ def create_app() -> FastAPI:
             successes = f"{measured['successes']}/{count}" if count else "–"
             median = measured.get("successful_median_duration_ms")
             median_display = f"{median:.3f}" if median is not None else "–"
+            cost = usage.get("cost_usd_estimate")
+            cost_display = f"~${cost:.6f}" if isinstance(cost, (int, float)) else "–"
             lines.append(
-                f"| {row['framework_id']} | {row['status']} | {successes} | "
-                f"{median_display} | {usage.get('source', 'none')} |"
+                f"| {row['framework_id']} | {row.get('execution_mode', 'reference')} | {row['status']} | {successes} | "
+                f"{median_display} | {usage.get('source', 'none')} | {cost_display} |"
             )
         runs = [
             (row["framework_id"], run)
@@ -1182,7 +1359,12 @@ def create_app() -> FastAPI:
     def _docker_extras(candidate: dict[str, Any]) -> dict[str, str]:
         """F-20: give the 'docker' format its own artifacts instead of duplicating zip."""
         fw = candidate["framework_id"]
+        # Dürüstlük notu (denetim bulgusu): offline shim hiçbir sağlayıcı env'i
+        # OKUMAZ — "anahtar geçer" satırları işlevsiz vaatti; yorumla beyan edildi.
         compose = (
+            "# Not: bu paket offline stand-in model shim'i ile çalışır; aşağıdaki\n"
+            "# sağlayıcı değişkenleri şimdilik shim tarafından okunmaz (yer tutucu —\n"
+            "# gerçek model entegrasyonu WorkerProtocol.complete'e bağlanınca etkinleşir).\n"
             "services:\n"
             f"  {fw}-worker:\n"
             f"    build: .\n"

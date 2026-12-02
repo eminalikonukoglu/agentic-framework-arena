@@ -119,9 +119,11 @@ export function LibraryExporterPage() {
           <>
             <ExperimentPicker list={list} value={expId} onChange={setChosen} />
             <div className="arena-status-bar">
-              <span style={{ color: THEME.green }}>{t("✓ Secret-Free Denetlendi")}</span>
+              {/* Dürüstlük (denetim bulgusu): rozetler koşulsuz "garanti" iması
+                  taşıyordu; kapsamı açıklayan nötr ifadelere çevrildi. */}
+              <span style={{ color: THEME.green }}>{t("Paketler secret taramasından geçer")}</span>
               <span style={{ color: THEME.line }}>|</span>
-              <span style={{ color: THEME.cyan }}>{t("Sıfır Platform Bağımlılığı")}</span>
+              <span style={{ color: THEME.cyan }}>{t("Platformdan bağımsız paket (offline çalışır)")}</span>
             </div>
           </>
         }
@@ -215,9 +217,9 @@ export function LibraryExporterPage() {
               ))}
             </div>
             <div style={{ marginTop: 20, padding: 14, borderRadius: 8, backgroundColor: "var(--accent-green-soft)", border: "1px solid var(--accent-green-line)" }}>
-              <div style={{ color: THEME.green, fontWeight: 600, fontSize: 12, marginBottom: 5 }}>{t("✓ ADR-0009 İzolasyon Garantisi")}</div>
+              <div style={{ color: THEME.green, fontWeight: 600, fontSize: 12, marginBottom: 5 }}>{t("✓ ADR-0009 secret taraması")}</div>
               <div style={{ color: THEME.muted, fontSize: 12, lineHeight: 1.55 }}>
-                {t("Paket oluşturulurken kaynak kod gizli anahtar desenleri için taranır; bulunursa dışa aktarım engellenir. İndirilen paketin SHA-256 özeti sunucuda yeniden doğrulanır.")}
+                {t("Paket oluşturulurken kaynak kod gizli anahtar desenleri için taranır (sk-… anahtar deseni ve platform master key'i); bulunursa dışa aktarım engellenir. İndirilen paketin SHA-256 özeti sunucuda yeniden doğrulanır. Not: paket offline shim ile koşar, gerçek model entegrasyonu paket sahibine aittir.")}
               </div>
             </div>
           </div>

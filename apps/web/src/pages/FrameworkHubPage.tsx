@@ -796,6 +796,11 @@ export function FrameworkMatrixSection() {
                   <div style={{ fontSize: 11, fontWeight: 700, color: THEME.subtle, textTransform: "uppercase", letterSpacing: "0.07em", marginBottom: 10 }}>
                     {t("Performans Profili")}
                   </div>
+                  {/* Dürüstlük etiketi (denetim bulgusu): bu değerler katalog
+                      verisidir — koşumdan ölçülmez; ölçüm Arenada yapılır. */}
+                  <p style={{ margin: "0 0 10px", fontSize: 11.5, color: "var(--accent-amber-ink)" }}>
+                    {t("Katalog profili — ölçülen değer değildir; gerçek koşum skorları Çalıştırma Arenasında üretilir.")}
+                  </p>
                   <div style={{ display: "flex", flexDirection: "column", gap: 9 }}>
                     {[
                       { label: t("Kalite"), val: selectedFwData.v[0], color: THEME.cyan },

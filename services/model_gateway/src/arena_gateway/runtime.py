@@ -82,6 +82,9 @@ class ModelGateway:
                 "reasoning_tokens": record.reasoning_tokens,
                 "cached_prompt_tokens": record.cached_prompt_tokens,
                 "usage_source": record.usage_source.value,
+                # A1 kapanışı: katalog maliyet tahmini (yalnız güvenilir kaynakta dolu).
+                "cost_usd_estimate": record.cost,
+                "currency": "USD" if record.cost is not None else None,
             },
         }
 

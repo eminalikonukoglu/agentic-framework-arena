@@ -3,8 +3,10 @@ upstream: https://github.com/openai/openai-agents-python
 runtime: python
 package: openai-agents
 release_version: "0.26.1"
-image_digest: "sha256:c2b3a4d5e6f70819203a4b5c6d7e8f9012345678"
-lockfile_sha256: "8765432109abcdef0123456789abcdef01234567"
+# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
+# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
+image_digest: ""
+lockfile_sha256: ""
 docs_revision: "v0.26.1"
 worker_protocol: 1
 # REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
@@ -17,7 +19,7 @@ capabilities:
   streaming: declared
   handoffs: declared
   gateway_compatibility: declared
+# SBOM henüz üretilmedi (artifacts/sbom yok); 'passed' beyanı kanıtsızdı.
 security:
-  sbom_ref: artifacts/sbom/openai-agents.json
-  scan_status: passed
+  scan_status: not_scanned
 status: ready_cold

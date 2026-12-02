@@ -8,7 +8,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Design & criteria agent (resident reviewer):** new `POST /v1/task-design/assist` endpoint hosts a senior-designer agent inside the problem-definition and acceptance-criteria steps. It audits the task objective, draft workflow and draft criteria questions, returns a verdict (`good` / `improve`), concrete Turkish critique bullets and — when warranted — a complete improved draft. The web UI surfaces it as an "Agent İncelemesi" panel in steps 1 and 3; applying a suggestion is always user-owned ("Öneriyi Uygula").
+- **Project-specific questions without an AI provider:** `POST /v1/task-design` accepts `allow_fallback`; when the design provider is unconfigured it now returns a deterministic draft (`source: "heuristic"`) whose 10 questions are woven from the user's own task vocabulary (salient terms and quoted phrases extracted from the objective and context) instead of a generic canned set. The 503 contract is preserved when the flag is absent.
+- **Domain-expert review of produced frameworks:** during `POST /v1/experiments/{id}/build` every candidate's produced worker code is audited by a second, domain-expert agent against the approved requirements (objective, scope answers, acceptance rule, benchmark plan). Reviews carry a verdict, severity-ranked findings and a requirement-coverage table; a `blocker` verdict triggers exactly one repair round (findings are fed back to the production agent, the output is re-validated and re-reviewed). Results land on the candidate record (`expert_review`), in the event stream (`build.expert_review`) and in the build summary; without a provider the review is honestly reported as unavailable.
+- **Explicit acceptance-criteria approval (onay = kriter onayı):** `POST /v1/specs/{id}/approve` now accepts the criteria subset the user confirmed; a mismatch with the stored spec is rejected (`CRITERIA_MISMATCH`), the approval records a `criteria_hash`, and opening an experiment whose criteria drifted after approval is refused (`CRITERIA_STALE`, 409). The web criteria step gained a structured "Onaylanacak Kabul Kriterleri" summary card and a required confirmation checkbox before the arena can launch.
+
+### Changed
+
+- **Build-time production grounded in the full spec:** the agent that produces each framework's worker code now receives the complete approved requirements context (scope answers, task flow, benchmark plan, acceptance rule, upload filenames) instead of only the objective string; the skill-pack prompt states plainly that the output is the real pipeline that will run and be reviewed.
+- **Honest run-positioning note:** the execution arena disclaimer now distinguishes runs executed with agent-produced framework-specific worker code from reference-skeleton runs, and candidate rows show "ajan üretimi" / "uzman onaylı" / "revizyon geçti" badges with the expert review card in the detail pane.
+
 ### Fixed
+
+- **Honesty audit — measurements & claims now match reality:**
+  - `/v1/frameworks/{id}/verify` no longer claims "this verification made real LLM calls" in mock mode: the note is chosen from the *delta's* usage source (new `UsageLedger.delta_totals`), so a mock smoke test honestly reports "mock model ile koştu — gerçek LLM çağrısı yapılmadı".
+  - The mock provider's token counts are no longer fabricated "exact measured" numbers: prompt/completion tokens are approximated with the BPE tokenizer (word-count fallback) instead of fixed 25/5 constants, and the usage source is now the honest `mock` (not `measured`) — mock runs report `exact: false` everywhere (API, comparison, rankings). The `measured` enum value remains for legacy records.
+  - Export packages no longer advertise "runs with an external API key": the exported README describes the offline stand-in shim truthfully and how to wire a real provider via `WorkerProtocol.complete`; the broken `pip install <framework_id>` line (framework ids are not PyPI names) was removed, and the docker-compose placeholder env vars are marked as not-yet-read.
+  - Framework manifests no longer show placeholder OCI digests (e.g. the empty-string SHA-256) and lockfile hashes as if they were pins: the fields are explicitly cleared, and the SBOM claim is honestly `scan_status: not_scanned` (schema enum extended) instead of an unverifiable "passed".
+  - CLI now honors `ARENA_API_URL` and sends a Bearer token from `ARENA_API_TOKEN` — it previously sent neither, so any token-auth-enabled deployment broke every CLI command.
+  - Web UI: an explicit warning band is shown when all candidates ran on the mock model; the run-mode disclaimer is now exact for mixed groups (partial agent-produced code) and for candidates whose expert review could not run; the "kesin token" blanket claim was softened and approximate totals get a "~" marker; the "revizyon geçti" badge became "revizyon gerektirdi" (`needs_revision` without a successful repair round must not read as "repaired"); the Framework Hub "Performans Profili" bars are labeled as catalog profiles, not measured values; exporter badges no longer promise an unconditional "Isolation Guarantee".
+  - Documentation/status corrections: README "10 tabs" → the 5 real pages; `make contracts` described as validation-only (no code generation yet); the stale live-test note about silent model-default fallback was aligned with the current fail-loud behavior; `/v1/system/status` `executor` label renamed to `reference-worker-simulation`.
 
 - **Web UI (Lumen theme-following fixes):**
   - FOUC eliminated: `index.html` now reads the theme from `localStorage` and applies `data-theme` before React mounts (first paint now happens with the selected theme; light theme is the default).
@@ -62,7 +83,28 @@ Biçim [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) standardına, s�
 
 ## [Unreleased]
 
+### Added
+
+- **Tasarım & kriter ajanı (yerleşik inceleyici):** yeni `POST /v1/task-design/assist` uç noktası, kullanıcının sorunu tanımladığı ve çözümün kurgulandığı alanda bir "senior tasarımcı" ajanı devreye alır. Görev tanımını, taslak akışı ve taslak kriter sorularını denetler; `good` / `improve` yargısı, somut Türkçe eleştiri maddeleri ve gerektiğinde geliştirilmiş tam taslak döndürür. Web arayüzünde 1. ve 3. adımlarda "Agent İncelemesi" paneli olarak görünür; uygulama daima kullanıcıya aittir ("Öneriyi Uygula").
+- **AI sağlayıcısı olmadan görev-özgü sorular:** `POST /v1/task-design` artık `allow_fallback` kabul eder; sağlayıcı yapılandırılmamışken 503 yerine deterministik bir taslak (`source: "heuristic"`) döner — 10 soru, görev metninden ve bağlamdan çıkarılan belirgin terimlerle kullanıcının kendi sözlüğüyle kurulur (jenerik kalıp değil). Bayrak yokken eski 503 sözleşmesi korunur.
+- **Üretilen framework'lere alan-uzmanı incelemesi:** `POST /v1/experiments/{id}/build` sırasında her adayın üretilen işçi kodu, ikinci bir alan-uzmanı ajan tarafından onaylı gereksinimlere göre denetlenir (amaç, kapsam yanıtları, kabul kuralı, benchmark planı). İnceleme; yargı, önem dereceli bulgular ve gereksinim karşılama tablosu döndürür; `blocker` yargısı tam olarak bir düzeltme turunu tetikler (bulgular üretim ajanına geri beslenir, çıktı yeniden doğrulanır ve yeniden inceletilir). Sonuçlar aday kaydına (`expert_review`), olay akışına (`build.expert_review`) ve build özetine yazılır; sağlayıcı yoksa inceleme dürüstçe "yapılamadı" olarak raporlanır.
+- **Açık kabul kriteri onayı (onay = kriter onayı):** `POST /v1/specs/{id}/approve` artık kullanıcının onayladığı kriter kümesini de kabul eder; şartnamedeki kümeyle uyuşmazsa onay reddedilir (`CRITERIA_MISMATCH`), onay bir `criteria_hash` kaydeder ve onaydan sonra kriterleri değişen şartnamede deney açılmaz (`CRITERIA_STALE`, 409). Web kriter adımına yapılandırılmış "Onaylanacak Kabul Kriterleri" özet kartı ve arena başlatılmadan zorunlu onay kutusu eklendi.
+
+### Changed
+
+- **Üretim artık tam şartname bağlamıyla:** her framework'ün işçi kodunu üreten ajan artık yalnızca amaç metnini değil, onaylı gereksinimlerin tamamını alır (kapsam yanıtları, görev akışı, benchmark planı, kabul kuralı, yüklenen belge adları); beceri paketi istemi, çıktının koşulacak ve uzman ajanca denetlenecek gerçek pipeline olduğunu açıkça belirtir.
+- **Dürüst koşum konumlandırması:** çalıştırma arenası notu, koşumların ajanla üretilen framework'e özel işçi koduyla mı yoksa referans iskeletle mi yürütüldüğünü ayrıştırır; aday satırlarında "ajan üretimi" / "uzman onaylı" / "revizyon geçti" rozetleri ve detay bölmesinde uzman inceleme kartı gösterilir.
+
 ### Fixed
+
+- **Dürüstlük denetimi — ölçümler ve beyanlar artık gerçeği söylüyor:**
+  - `/v1/frameworks/{id}/verify` mock modda artık "gerçek LLM çağrıları yaptı" DEMİYOR: not, delta penceresinin (yeni `UsageLedger.delta_totals`) kullanım kaynağına göre seçilir — mock smoke testi dürüstçe "mock model ile koştu — gerçek LLM çağrısı yapılmadı" der.
+  - Mock sağlayıcının token sayaçları artık uydurma "kesin ölçüm" değil: sabit 25/5 yerine BPE tokenlaştırıcıyla yaklaşık sayım (tokenlaştırıcı yoksa kelime sayımı) ve kullanım kaynağı dürüstçe `mock` (eski adıyla `measured`) — mock koşular her katmanda `exact: false` raporlar. `measured` enum değeri eski kayıtlar için korunur.
+  - Dışa aktarım paketleri artık "harici API anahtarıyla çalışır" vaadi vermiyor: README offline stand-in shim'i ve gerçek sağlayıcıyı `WorkerProtocol.complete` üzerinden bağlama yolunu anlatır; kırık `pip install <framework_id>` satırı (framework id'leri PyPI adı değil) kaldırıldı, docker-compose yer tutucu env'leri "henüz okunmuyor" diye işaretlendi.
+  - Framework manifest'leri artık yer tutucu OCI digest'lerini (boş string'in SHA-256'sı gibi) ve lockfile hash'lerini pin gibi göstermiyor: alanlar bilinçli olarak boşaltıldı, SBOM iddiası doğrulanamaz "passed" yerine dürüst `scan_status: not_scanned` (şema enum'u genişletildi).
+  - CLI artık `ARENA_API_URL`'i dinler ve `ARENA_API_TOKEN` ile Bearer başlığı gönderir — daha önce ikisini de yapmadığı için token-auth açık dağıtımlarda her CLI komutu 401 alıyordu.
+  - Web arayüzü: tüm adaylar mock model ile koştuğunda açık uyarı bandı gösterilir; koşum dürüstlük notu karışık gruplar (kısmi ajan üretimi) ve incelemesi yapılamayan adaylar için TAM OLARAK doğru cümleyi seçer; "kesin token" genel iddiası yumuşatıldı ve yaklaşık toplamlara "~" işareti geldi; "revizyon geçti" rozeti "revizyon gerektirdi" oldu (düzeltme turu başarısızsa/geçmediyse "geçti" iması yanıltıcıydı); Framework Hub "Performans Profili" çubukları katalog profili olarak etiketlendi (ölçüm değildir); dışa aktarım rozetleri koşulsuz "İzolasyon Garantisi" vaadi yapmıyor.
+  - Doküman/durum düzeltmeleri: README "10 tabs" → gerçek 5 sayfa; `make contracts` yalnızca doğrulama yapıyor (kod üretimi henüz yok); canlı-test notundaki eski "sessiz varsayılana düş" anlatımı güncel fail-loud davranışıyla hizalandı; `/v1/system/status` `executor` etiketi `reference-worker-simulation` oldu.
 
 - **Web UI (Lumen teması takip düzeltmeleri):**
   - FOUC giderildi: `index.html` artık React mount olmadan önce `localStorage`'dan temayı okuyup `data-theme` uyguluyor (ilk boyama artık seçili temayla yapılıyor; varsayılan açık tema).

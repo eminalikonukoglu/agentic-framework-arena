@@ -8,7 +8,8 @@ export type UsageSource =
   | 'derived'
   | 'estimated'
   | 'unsupported'
-  | 'unknown';
+  | 'unknown'
+  | 'mock';
 
 export type CriterionPolicy = 'required' | 'preferred' | 'free' | 'not_applicable';
 

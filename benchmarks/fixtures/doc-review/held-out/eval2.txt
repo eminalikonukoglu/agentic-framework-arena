@@ -1,0 +1,6 @@
+Doğrulama Dokümanı 2 (Held-Out)
+Bu dosya geliştirme döngüsünde aday koda verilmez; yalnız skorlama etiketi taşır.
+Çelişki Doğrulama Maddesi (alternatif ifade):
+1) Takvim maddesi: Faz 1 teslim tarihi iki belgede farklı olarak geçer (15 Ocak 2027 / 28 Şubat 2027).
+2) Bütçe maddesi: Bütçe tavanı iki belgede farklı olarak geçer (100.000 USD / 120.000 USD).
+Doğru etiketlenmiş çelişki sayısı: 2.

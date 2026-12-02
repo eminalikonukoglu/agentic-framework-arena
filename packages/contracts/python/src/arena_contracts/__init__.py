@@ -13,6 +13,9 @@ class UsageSource(StrEnum):
     ESTIMATED = "estimated"
     UNSUPPORTED = "unsupported"
     UNKNOWN = "unknown"
+    # Mock sağlayıcı gerçek token sayımı ÜRETMEZ (yaklaşık sayaç); "measured"
+    # etiketi bu sayıları kesin muamelesi gördürüyordu (denetim bulgusu).
+    MOCK = "mock"
 
 
 class CriterionPolicy(StrEnum):

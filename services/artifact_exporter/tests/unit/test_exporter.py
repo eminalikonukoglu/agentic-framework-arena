@@ -18,7 +18,15 @@ if __name__ == '__main__':
     assert "pyproject.toml" in files
     assert "README.md" in files
     assert "main.py" in files
-    assert "langgraph" in files["pyproject.toml"]
+    # Dürüst dışa aktarım sözleşmesi (denetim düzeltmesi): üretilen kod yalnız
+    # stdlib kullanır — pyproject'ta uydurma bağımlılık YOK, Dockerfile kırık
+    # PyPI adıyla kurulum yapmaz, README offline shim gerçeğini söyler.
+    assert "langgraph" in files["README.md"]
+    assert "dependencies = []" in files["pyproject.toml"]
+    assert "langgraph" not in files["pyproject.toml"]
+    assert f"pip install --no-cache-dir langgraph" not in files["Dockerfile"]
+    assert "pip install --no-cache-dir ." in files["Dockerfile"]
+    assert "harici bir API anahtarı" not in files["README.md"]
 
 
 def test_artifact_exporter_blocks_secrets() -> None:

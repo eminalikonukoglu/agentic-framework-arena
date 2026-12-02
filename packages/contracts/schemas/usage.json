@@ -34,7 +34,7 @@
     },
     "usage_source": {
       "type": "string",
-      "enum": ["measured", "provider_reported", "derived", "estimated", "unsupported", "unknown"]
+      "enum": ["measured", "provider_reported", "derived", "estimated", "unsupported", "unknown", "mock"]
     }
   },
   "required": ["prompt_tokens", "completion_tokens", "total_tokens", "usage_source"],

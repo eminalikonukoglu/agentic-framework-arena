@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { FRAMEWORKS_DATA, THEME } from "../data/mockData";
 import { GenerationProgress, Modal } from "../components/UI";
 import { showNotice } from "../components/Toast";
+import { DesignAssistantPanel, type AssistResult } from "../components/DesignAssistant";
 import { SuccessTestFlow } from "../components/SuccessTestFlow";
 import { TaskQuestionnaire, OTHER_SENTINEL, type TaskQuestion } from "../components/TaskQuestionnaire";
 import { TaskFlowEditor } from "../components/TaskFlowEditor";
@@ -70,7 +71,10 @@ const TASK_STEPS: readonly { key: Step; label: string }[] = [
 // build: işçi hazırlığı soğuk başlangıçta iskelet/paket kurulumuyla dakikalar sürebilir — 180 sn.
 // run: uç nokta koşuyu arka plana alıp hemen döner — 60 sn pay yeterlidir.
 const METADATA_TIMEOUT_MS = 20_000;
-const BUILD_TIMEOUT_MS = 180_000;
+// D8: build artık üretim + uzman incelemesi (ve gerektiğinde tek düzeltme turu)
+// içerir — sağlayıcı yavaşsa aday başına ~dk'lar; 10 dk tavan aşımda dürüst
+// hata gösterir (sunucu tarafındaki çalışma 202 sonrası sürmeye devam eder).
+const BUILD_TIMEOUT_MS = 600_000;
 const RUN_TIMEOUT_MS = 60_000;
 // Deney durum kontrolü: amaç yalnızca durum öğrenmek olan kısa okuma.
 const RESUME_CHECK_TIMEOUT_MS = 10_000;
@@ -137,6 +141,27 @@ function parsePositive(raw: string | undefined, kind: "percent" | "count"): numb
   return value > 0 ? value : null;
 }
 
+/** D7: onaylanacak kabul kriteri kümesi — backend _CRITERIA_KEYS ile birebir aynı
+ *  alan listesi. Onay isteği bu kümeyi taşır; sunucu kanonik özetleri karşılaştırır. */
+const CRITERIA_KEYS = [
+  "acceptanceRule",
+  "successCriteria",
+  "benchmarkPlan",
+  "repetitions",
+  "threshold",
+  "expectedConflicts",
+  "uploads",
+] as const;
+
+function criteriaSubsetOf(data: Record<string, unknown>): Record<string, unknown> {
+  const subset: Record<string, unknown> = {};
+  for (const key of CRITERIA_KEYS) {
+    const value = data[key];
+    if (value !== undefined && value !== null) subset[key] = value;
+  }
+  return subset;
+}
+
 export function TaskPipelinePage() {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -185,6 +210,14 @@ export function TaskPipelinePage() {
   const [expectedConflictsInput, setExpectedConflictsInput] = useState("");
   // Arenayı başlatan düğme satırı: anketin son sorusundan tıklanınca ilerleme buraya kaydırılır.
   const launchRowRef = useRef<HTMLDivElement | null>(null);
+  // ---- Ajan incelemesi (tasarım + kriter aşamaları): ajan eksikleri bildirir,
+  // geliştirilmiş taslak üretir; uygulama kullanıcı onayına bağlıdır. ----
+  const [assist, setAssist] = useState<AssistResult | null>(null);
+  const [assistBusy, setAssistBusy] = useState(false);
+  const [assistError, setAssistError] = useState("");
+  const [assistApplied, setAssistApplied] = useState(false);
+  // D7: onay = kabul kriterleri onayı — kullanıcı onay kutusuyla açıkça imzalar.
+  const [criteriaConfirmed, setCriteriaConfirmed] = useState(false);
   // Sorular üretildikten sonra görev-metni kartı gizlenir; "Görevi Netleştir" ekranı devralır.
   // Kullanıcı metni güncellemek isterse başlıktaki düzenle düğmesi kartı geri açar.
   const [promptEditorOpen, setPromptEditorOpen] = useState(false);
@@ -277,6 +310,18 @@ export function TaskPipelinePage() {
     setPromptEditorOpen(false);
   }, [scopeQuestions]);
 
+  // Yeni kriter seti = yeni sözleşme: önceki onay imzası geçersizdir.
+  useEffect(() => {
+    setCriteriaConfirmed(false);
+  }, [benchmarkQuestions]);
+
+  // Görev/akış bağlamı değişince ajan incelemesi bayatlar; panel temizlenir.
+  useEffect(() => {
+    setAssist(null);
+    setAssistApplied(false);
+    setAssistError("");
+  }, [scopeContext, benchmarkContext]);
+
   function restoreSnapshot(entry: HistoryEntry) {
     // B1: restore da normalizeSnapshot'tan geçer — bozuk taslak sayfayı çökertmez.
     const s = normalizeSnapshot(entry.snapshot);
@@ -337,6 +382,10 @@ export function TaskPipelinePage() {
     setScopeQuestionIndex(0);
     setBenchmarkQuestionIndex(0);
     setGenerationError("");
+    setAssist(null);
+    setAssistApplied(false);
+    setAssistError("");
+    setCriteriaConfirmed(false);
   }
 
 
@@ -426,6 +475,9 @@ export function TaskPipelinePage() {
           nodes,
           graph: taskFlow,
           instruction,
+          // D8: sağlayıcı yoksa sunucu görev-özgü heuristic taslak üretir
+          // (yerleşik jenerik set değil) — source alanıyla dürüst işaretlenir.
+          allowFallback: true,
           context: [
             ...scope.filter(({ answer }) => answer).map(({ question, answer }) => `${question} ${answer}`),
             ...(mode === "benchmark"
@@ -437,7 +489,8 @@ export function TaskPipelinePage() {
       });
       let draft = await response.json().catch(() => null);
       if (response.status === 503) {
-        // No AI provider configured on the server: fall back to the built-in question sets.
+        // Beklenmedik 503 (fallback üretimi de başarısız oldu): yerleşik sete düş,
+        // dürüst bildirim ver.
         const builtIn = mode === "scope" ? CLARIFICATION_QUESTIONS : BENCHMARK_QUESTIONS;
         draft = {
           nodes: nodes.filter((node) => node.trim()).length >= 2
@@ -449,7 +502,7 @@ export function TaskPipelinePage() {
       } else if (!response.ok || !draft) {
         throw new Error(typeof draft?.detail === "string" ? draft.detail : t("Tasarım isteği tamamlanamadı."));
       } else {
-        setBuiltInNotice(false);
+        setBuiltInNotice(draft?.source === "heuristic");
       }
       // B6: yanıt doğrulaması — soru listesi yoksa ilerletme; TypeError yerine anlaşılır hata.
       if (!Array.isArray(draft?.questions)) {
@@ -496,12 +549,101 @@ export function TaskPipelinePage() {
     }
   }
 
+  /** Ajan incelemesi: görevi/tasarımı/kriterleri denetler, geliştirme önerir. */
+  async function runAssist(mode: "scope" | "benchmark") {
+    if (assistBusy || generating || launching) return;
+    setAssistBusy(true);
+    setAssistError("");
+    setAssist(null);
+    setAssistApplied(false);
+    try {
+      const submittedObjective = objective.trim() || nodes.filter((node) => node.trim()).join(" → ");
+      const response = await fetch("/v1/task-design/assist", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(240_000), // sunucu bütçesi 220 sn — istemci daha uzun bekler
+        body: JSON.stringify({
+          mode,
+          objective: submittedObjective,
+          nodes,
+          graph: taskFlow,
+          questions: (mode === "scope" ? scopeQuestions : benchmarkQuestions).map(
+            ([question, ...options]) => ({ question, options }),
+          ),
+          answers: (mode === "scope" ? clarification : benchmark).map((row) =>
+            (row ?? []).filter((value) => value !== OTHER_SENTINEL),
+          ),
+          instruction: mode === "scope" ? scopeInstruction : benchmarkInstruction,
+          context: [
+            ...scope.filter(({ answer }) => answer).map(({ question, answer }) => `${question} ${answer}`),
+          ],
+        }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) {
+        throw new Error(typeof body?.detail === "string" ? body.detail : t("Agent incelemesi tamamlanamadı."));
+      }
+      if (!body || !body.summary) {
+        throw new Error(t("Agent yanıtı beklenen biçimde değildi."));
+      }
+      setAssist(body as AssistResult);
+    } catch (error) {
+      setAssistError(
+        error instanceof DOMException && error.name === "TimeoutError"
+          ? t("Agent incelemesi zaman aşımına uğradı.")
+          : error instanceof Error
+            ? error.message
+            : t("Agent incelemesi tamamlanamadı."),
+      );
+    } finally {
+      setAssistBusy(false);
+    }
+  }
+
+  /** Ajan önerisini uygula: taslak soruları/akışı devralır, yanıtlar temizlenir. */
+  function applyAssist(mode: "scope" | "benchmark") {
+    const draft = assist?.draft;
+    if (!draft || !Array.isArray(draft.questions)) return;
+    if (mode === "scope") {
+      const questions: TaskQuestion[] = draft.questions.map(
+        ({ question, options }: { question: string; options: string[] }) => [question, ...options],
+      );
+      const nextFlow = makeTaskFlow(draft.nodes?.filter((node) => node.trim()).length ? draft.nodes : nodes);
+      setFlow(nextFlow);
+      setScopeContext(JSON.stringify([objective.trim(), flowContext(nextFlow)]));
+      setScopeQuestions(questions);
+      setClarification([]);
+      setDemoLoaded(false);
+      setScopeQuestionIndex(0);
+    } else {
+      // Sayısal yuvalar arayüz sözleşmesidir: count/threshold/gate/tekrar
+      // soruları ayrıştırılabilir kalıcı setle sabitlenir (generateDesign ile aynı).
+      const exactSlots = [2, 4, 5, 6, 7];
+      const questions: TaskQuestion[] = draft.questions.map(
+        ({ question, options }: { question: string; options: string[] }, index: number) =>
+          exactSlots.includes(index) ? BENCHMARK_QUESTIONS[index]! : [question, ...options],
+      );
+      setBenchmarkQuestions(questions);
+      setBenchmark([]);
+      setBenchmarkQuestionIndex(0);
+    }
+    setAssistApplied(true);
+    setAssist(null);
+    showNotice(t("Agent önerisi uygulandı — güncel soruları yanıtlayın."));
+  }
+
   async function launchArena() {
     // Buton her zaman tıklanabilir: eksik koşul varsa sessizce kilitlenmek yerine bildirim ver.
     if (launching) return;
     if (!benchmarkReady) {
       // B4: sayısal alan çözümlenemediyse gerekçe öncelikli bildirilir.
       showNotice(numericReasons.length ? numericReasons.join(" ") : t("Arenayı başlatmak için önce 10 kriter sorusunun tamamını yanıtla."));
+      return;
+    }
+    // D7: onay = kabul kriterleri onayı — imza yoksa arena başlamaz.
+    if (!criteriaConfirmed) {
+      showNotice(t("Önce kabul kriterlerini onayla: özet kartındaki onay kutusunu işaretle."));
+      launchRowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (!runIds.length) {
@@ -560,6 +702,8 @@ export function TaskPipelinePage() {
         ...(uploads.length ? { uploads: uploads.map((doc) => doc.id) } : {}),
         ...(parsedExpectedConflicts !== null ? { expectedConflicts: parsedExpectedConflicts } : {}),
       };
+      // D7: onay isteğine eklenen kanıt — kriter kümesinin ta kendisi.
+      const criteriaSubset = criteriaSubsetOf(taskData);
       // Resume ilerlemesi yalnız AYNI görev için geçerlidir: taskData değiştiyse bayat ilerleme atılır.
       const fingerprint = hashPrefix(JSON.stringify(taskData));
       const progress = readLaunchProgress();
@@ -593,7 +737,7 @@ export function TaskPipelinePage() {
             // Kayıt var: metadata/onay/kayıt adımları atlanır; build TEKRAR çağrılır —
             // F-14 gereği aynı framework listesiyle build idempotenttir (adaylar korunur),
             // liste değiştiyse adaylar yeniden kurulur (kullanıcının ara değişikliği uygulanır).
-            advanceStage(t("Framework işçileri hazırlanıyor…"));
+            advanceStage(t("Framework işçileri ajanla üretiliyor ve uzman incelemesinden geçiyor…"));
             await post(`/v1/experiments/${experimentId}/build`, undefined, { timeoutMs: BUILD_TIMEOUT_MS });
             advanceStage(t("Çalıştırma başlatılıyor…"));
             await post(`/v1/experiments/${experimentId}/run`, undefined, { timeoutMs: RUN_TIMEOUT_MS });
@@ -631,9 +775,14 @@ export function TaskPipelinePage() {
         saveLaunchProgress({ fingerprint, projectId, specId, specHash });
       }
 
-      // Onay idempotenttir: resume'da yeniden onaylamak zararsızdır (onaylanmış şartname onaylanmış kalır).
-      advanceStage(t("Şartname onaylanıyor…"));
-      await post(`/v1/specs/${specId}/approve?expected_hash=${encodeURIComponent(specHash!)}`, undefined, { timeoutMs: METADATA_TIMEOUT_MS });
+      // Onay = KABUL KRİTERLERİ onayı: kullanıcı özeti gördü ve kutuyu imzaladı;
+      // sunucu onay isteğiyle kriter kümesini kanıtlayıcı biçimde doğrular.
+      advanceStage(t("Kabul kriterleri onaylanıyor…"));
+      await post(
+        `/v1/specs/${specId}/approve?expected_hash=${encodeURIComponent(specHash!)}`,
+        { criteria: criteriaSubset },
+        { timeoutMs: METADATA_TIMEOUT_MS },
+      );
       saveLaunchProgress({ fingerprint, projectId, specId, specHash });
 
       advanceStage(t("Deney kaydı açılıyor…"));
@@ -643,7 +792,7 @@ export function TaskPipelinePage() {
       rememberExperiment(experimentId);
       saveLaunchProgress({ fingerprint, projectId, specId, specHash, experimentId });
 
-      advanceStage(t("Framework işçileri hazırlanıyor…"));
+      advanceStage(t("Framework işçileri ajanla üretiliyor ve uzman incelemesinden geçiyor…"));
       await post(`/v1/experiments/${experimentId}/build`, undefined, { timeoutMs: BUILD_TIMEOUT_MS });
 
       advanceStage(t("Çalıştırma başlatılıyor…"));
@@ -837,7 +986,7 @@ export function TaskPipelinePage() {
             color: "var(--accent-amber-ink)",
           }}
         >
-          {t("AI sağlayıcısı yapılandırılmadığı için yerleşik akış ve soru şablonu kullanıldı. Akışı ve yanıtları düzenleyebilirsiniz.")}
+          {t("AI sağlayıcısı yapılandırılmadığı için sorular görev metninizden türetildi (yerleşik kural). Soruları ve yanıtları düzenleyebilirsiniz.")}
         </p>
       )}
 
@@ -1082,6 +1231,23 @@ export function TaskPipelinePage() {
             }}
             finishedLabel={t("Pipeline Oluşturmaya Geç →")}
           />
+          <DesignAssistantPanel
+            title={t("Tasarım Ajan İncelemesi")}
+            description={t("Ajan görev tanımını, akışı ve netleştirme sorularını inceler: belirsiz adım, görevden kopuk jenerik soru, eksik uç durum gibi eksikleri bildirir ve geliştirilmiş bir taslak önerir. Uygulamak sana bağlıdır.")}
+            runLabel={t("Tasarımı Agent ile İncele")}
+            result={assist}
+            running={assistBusy}
+            error={assistError}
+            disabled={generating || launching}
+            onRun={() => void runAssist("scope")}
+            onApply={() => applyAssist("scope")}
+            onDismiss={() => setAssist(null)}
+          />
+          {assistApplied && (
+            <p role="status" style={{ margin: 0, color: THEME.green, fontSize: 12.5 }}>
+              {t("Ajan önerisi uygulandı — netleştirme sorularını yeniden yanıtla.")}
+            </p>
+          )}
           {scopeNeedsRefresh && (
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
               <p role="status" style={{ margin: 0 }}>{t("Görev veya akış değişti. Devam etmek için soruları güncelleyin.")}</p>
@@ -1187,12 +1353,83 @@ ${JSON.stringify(runConfig, null, 2).split("\n").map((line) => `        ${JSON.s
                 showNotice(numericReasons.length ? numericReasons.join(" ") : t("Önce 10 kriter sorusunun tamamını yanıtla (boş 'Diğer' de olur)."));
                 return;
               }
-              // Onay ayrı bir düğme değil: bu tıklama kriterleri onaylar ve arenayı doğrudan başlatır.
+              // D7: onay = kabul kriterleri onayı — imza yoksa arena başlamaz.
+              if (!criteriaConfirmed) {
+                showNotice(t("Önce kabul kriterlerini onayla: özet kartındaki onay kutusunu işaretle."));
+                launchRowRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+                return;
+              }
               void launchArena();
             }}
             finishedLabel={t("Onayla ve Arenayı Başlat →")}
           />
           <SuccessTestFlow criteria={successCriteria} benchmark={benchmarkPlan} />
+          {benchmarkReady && (
+            <section
+              className="arena-card arena-card-pad"
+              aria-label={t("Onaylanacak kabul kriterleri")}
+              style={{ borderColor: criteriaConfirmed ? THEME.green : THEME.amber, margin: "16px 0 0" }}
+            >
+              <h3 className="arena-card-title" style={{ marginTop: 0 }}>{t("Onaylanacak Kabul Kriterleri")}</h3>
+              <dl style={{ display: "grid", gridTemplateColumns: "auto 1fr", gap: "6px 14px", margin: 0, fontSize: 12.5 }}>
+                <dt style={{ color: THEME.muted }}>{t("Ana ölçüt")}</dt>
+                <dd style={{ margin: 0 }}>{successCriteria.metric || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Hesaplama")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{acceptanceRule.calculation || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Kabul eşiği")}</dt>
+                <dd style={{ margin: 0 }}>{acceptanceRule.metric || "F1"} ≥ %{acceptanceRule.minimumPercent}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Zor geçiş koşulu")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{acceptanceRule.mandatoryFailure || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Test planı")}</dt>
+                <dd style={{ margin: 0 }}>{acceptanceRule.sampleCount} {t("örnek × örnek başına")} {acceptanceRule.repetitions} {t("tekrar")}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Girdi kaynağı")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{benchmarkPlan.source || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Senaryo kapsamı")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{benchmarkPlan.scenarios || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Beklenen sonuç")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{benchmarkPlan.reference || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Ek ölçümler")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{benchmarkPlan.measurements || "—"}</dd>
+                <dt style={{ color: THEME.muted }}>{t("Raporlama")}</dt>
+                <dd style={{ margin: 0, overflowWrap: "anywhere" }}>{benchmarkPlan.reporting || "—"}</dd>
+              </dl>
+              <p style={{ color: THEME.muted, fontSize: 12, margin: "10px 0 0" }}>
+                {t("Onay bu kriterleri şartnameye sabitler: onaydan sonra kriterler değişirse deney açılmaz ve kriterler yeniden onaylanmak zorundadır.")}
+              </p>
+              <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 12, fontSize: 13, cursor: launching ? "wait" : "pointer" }}>
+                <input
+                  type="checkbox"
+                  style={{ marginTop: 3 }}
+                  checked={criteriaConfirmed}
+                  disabled={launching}
+                  onChange={(event) => setCriteriaConfirmed(event.target.checked)}
+                />
+                <span>
+                  <strong>{t("Kabul kriterlerini onaylıyorum.")}</strong>{" "}
+                  <span style={{ color: THEME.muted, fontSize: 12 }}>
+                    {t("Yukarıdaki kriterleri okudum; görev tasarımıyla uyumlu ve ölçülebilir olduklarını kabul ediyorum.")}
+                  </span>
+                </span>
+              </label>
+            </section>
+          )}
+          <DesignAssistantPanel
+            title={t("Kriter Tasarımı Ajan İncelemesi")}
+            description={t("Ajan kabul kriteri sorularını ve eşiğini görevine göre denetler: ölçülemez eşik, eksik zorunlu geçiş koşulu, görevden kopuk soru gibi eksikleri bildirir ve geliştirilmiş kriter seti önerir.")}
+            runLabel={t("Kriterleri Agent ile İncele")}
+            result={assist}
+            running={assistBusy}
+            error={assistError}
+            disabled={generating || launching}
+            onRun={() => void runAssist("benchmark")}
+            onApply={() => applyAssist("benchmark")}
+            onDismiss={() => setAssist(null)}
+          />
+          {assistApplied && (
+            <p role="status" style={{ margin: 0, color: THEME.green, fontSize: 12.5 }}>
+              {t("Ajan önerisi uygulandı — kriter sorularını yeniden yanıtlayıp onaylayın.")}
+            </p>
+          )}
           <fieldset style={{ border: "none", padding: 0, margin: "16px 0 0" }}>
             <legend className="arena-card-title">{t("Çalıştırılacak framework'ler")} ({runNames.length}/{FRAMEWORKS_DATA.length})</legend>
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
@@ -1213,12 +1450,10 @@ ${JSON.stringify(runConfig, null, 2).split("\n").map((line) => `        ${JSON.s
               })}
             </div>
           </fieldset>
-          {benchmarkReady && (
-            <div>
-              <p>{t("Kabul kuralı:")} {acceptanceRule.metric} ≥ %{acceptanceRule.minimumPercent}. {acceptanceRule.mandatoryFailure} {t("görüldüğünde test başarısız sayılır.")}</p>
-              <p>{t("Hesaplama:")} {acceptanceRule.calculation}. {t("Payda sıfırsa test başarısız sayılır.")}</p>
-              <p>{t("Test planı")} {acceptanceRule.sampleCount} {t("örnek ve örnek başına")} {acceptanceRule.repetitions} {t("tekrar içerir.")}</p>
-            </div>
+          {benchmarkReady && !criteriaConfirmed && (
+            <p role="status" style={{ margin: 0, color: "var(--accent-amber-ink)", fontSize: 12.5 }}>
+              {t("Başlatmadan önce yukarıdaki kabul kriterlerini onay kutusuyla imzala.")}
+            </p>
           )}
           <div ref={launchRowRef} style={{ display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap", alignItems: "center" }}>
             <button type="button" className="arena-btn" disabled={generating} onClick={() => setStep("pipeline")}>{t("← Akışa Dön")}</button>

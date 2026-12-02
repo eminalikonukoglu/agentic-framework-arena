@@ -31,8 +31,36 @@ RUNNABLE = {"built", "completed", "cancelled", "failed"}
 TERMINAL = {"completed", "failed", "cancelled"}
 
 # Sources that carry exact, non-estimated token counts (ADR-0006): provider-reported
-# ledger records, directly measured values, and BPE-derived counts over the exact wire payload.
-EXACT_USAGE_SOURCES = {"measured", "provider_reported", "derived"}
+# ledger records and BPE-derived counts over the exact wire payload. The mock's
+# approximate counters are deliberately excluded — "mock" must never read as exact.
+EXACT_USAGE_SOURCES = {"provider_reported", "derived"}
+
+_USAGE_SOURCE_NOTES = {
+    "provider_reported": "Token değerleri sağlayıcının kendi raporundan gelir (ADR-0006); tahmin içermez.",
+    "derived": "Token değerleri BPE tokenlaştırıcıyla türetilmiştir (sağlayıcı raporu yok); yaklaşık sayım.",
+    # Dürüstlük denetimi düzeltmesi: mock koşusunun token'ı yaklaşık sayımdır —
+    # eski metin ("tahmin içermez") mock kaynak için yalancı kesinlik taşır.
+    "mock": (
+        "Mock model koşusu: token değerleri BPE tokenlaştırıcıyla YAKLAŞIK sayılmıştır"
+        " — kesin faturalandırma ölçümü değildir."
+    ),
+    "estimated": "Token değerleri chars/4 sezgiseliyle TAHMİN edilmiştir — kesin ölçüm değildir.",
+}
+
+
+def _usage_note(source: str) -> str:
+    """Kullanım kaynağına göre dürüst token notu (denetim kapanışı)."""
+    if source == "none":
+        return "İşçi hiç model çağrısı yapmadı; LLM token tüketimi kesin olarak 0."
+    if source == "mixed":
+        return (
+            "Tekrarlar farklı kullanım kaynak tipi içerdiği için kaynak 'mixed' olarak raporlanır;"
+            " değerler Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006)."
+        )
+    return _USAGE_SOURCE_NOTES.get(
+        source,
+        "Token değerleri Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006).",
+    )
 
 
 def now_iso() -> str:
@@ -1043,8 +1071,15 @@ class ArenaState:
         # kaynakları birleştirilir (tümü 0 çağrı → "none", karışık → "mixed",
         # aksi tek kaynak). Model çağrısı yapmayan tekrar kaynağa katkı vermez.
         usage_sources: set[str] = set()
+        # A1: tekrar bazlı maliyet kapsamı sayaçları (aşağıda toplamaya girer).
+        cost_reps_with_requests = 0
+        cost_reps_priced = 0
+        cost_sum = 0.0
         # D5: experiment kaydına create_experiment'te yerleştirilen kabul kuralı.
         acceptance_rule = exp.get("acceptance_rule") or None
+        # A3 kapanışı: sampleCount artık GERÇEKTEN uygulanıyor — held-out örnek
+        # seçimi burada bir kez planlanır ve her tekrar aynı planla skorlanır.
+        sample_plan = runner.plan_sample_selection(fixture, acceptance_rule)
 
         def on_event(record: dict[str, Any]) -> None:
             self.add_event(exp, fw, record["type"], record["payload"])
@@ -1071,10 +1106,26 @@ class ArenaState:
             if result["error"] == "cancelled":
                 break
             ok = result["error"] is None
+            plan_labels = sample_plan["labels"]
+            primary_label = plan_labels[0] if plan_labels else None
             score = (
-                runner.score_output(result["output"], fixture["labeled_conflicts"], exp["threshold"], acceptance_rule)
+                runner.score_output(
+                    result["output"],
+                    primary_label,
+                    exp["threshold"],
+                    acceptance_rule,
+                    labeled_aspects=sample_plan["aspects"] or None,
+                    extra_labels=plan_labels[1:] or None,
+                )
                 if ok
-                else runner.score_output(None, fixture["labeled_conflicts"], exp["threshold"], acceptance_rule)
+                else runner.score_output(
+                    None,
+                    primary_label,
+                    exp["threshold"],
+                    acceptance_rule,
+                    labeled_aspects=sample_plan["aspects"] or None,
+                    extra_labels=plan_labels[1:] or None,
+                )
             )
             rep_error = result["error"]
             # D5-a: zorunlu başarısızlık terimlerinden herhangi biri çıktıda göründüyse
@@ -1095,6 +1146,13 @@ class ArenaState:
             usage_totals["requests"] += ledger_usage["requests_count"]
             if ledger_usage["requests_count"]:
                 usage_sources.add(ledger_usage["usage_source"])
+                # A1 kapanışı: maliyet kapsamı tekrar bazında izlenir — kısmi
+                # kapsam varsa toplam maliyet YOK denir (uydurma toplam yok).
+                cost_reps_with_requests += 1
+                rep_cost = ledger_usage.get("cost_usd_estimate")
+                if rep_cost is not None:
+                    cost_reps_priced += 1
+                    cost_sum += float(rep_cost)
             reps.append({
                 "repetition": repetition,
                 "ok": ok,
@@ -1104,9 +1162,13 @@ class ArenaState:
                 "error": rep_error,
                 "usage_source": ledger_usage["usage_source"] if ledger_usage["requests_count"] else "none",
                 "requests": ledger_usage["requests_count"],
+                # B kapanışı: yürütme modu (sdk | reference) tekrar kaydına işlenir.
+                "execution_mode": result.get("execution_mode", "reference"),
             })
             if repetition == 1:
                 all_events = result["events"]
+                first_execution_mode = result.get("execution_mode", "reference")
+                first_sdk_info = result.get("sdk")
             with self.lock:
                 cand["progress"]["repetitions_done"] = repetition
                 cand["event_count"] += len(result["events"])
@@ -1158,6 +1220,19 @@ class ArenaState:
             }
             cand["evaluation"] = {
                 "label_mode": last.get("label_mode"),
+                # A2 kapanışı: eşleştirme modu dürüstçe raporlanır — "aspect"
+                # gerçek eşleşme, "count-proxy" yalnız sayaç kıyasıdır.
+                "match_mode": last.get("match_mode"),
+                "sample_scores": last.get("sample_scores"),
+                "aspect_match": last.get("aspect_match"),
+                # A3 kapanışı: sampleCount seçiminin özeti (etiket listesi + not).
+                "sample_selection": {
+                    "requested": sample_plan["requested"],
+                    "available": sample_plan["available"],
+                    "used": sample_plan["used"],
+                    "labeled_samples": sample_plan["labels"],
+                    "note": sample_plan["note"],
+                },
                 "schema_pass": all(r["score"]["schema_pass"] for r in reps),
                 "conflict_f1": round(avg_f1, 4) if avg_f1 is not None else None,
                 "precision": round(precision_mean, 4) if precision_mean is not None else None,
@@ -1191,18 +1266,30 @@ class ArenaState:
                 "requests": usage_totals["requests"],
                 "source": merged_source,
                 "exact": not usage_sources or all(s in EXACT_USAGE_SOURCES for s in usage_sources),
-                "note": (
-                    "İşçi hiç model çağrısı yapmadı; LLM token tüketimi kesin olarak 0."
-                    if merged_source == "none"
+                "note": _usage_note(merged_source),
+                # A1 kapanışı: katalog USD tahmini. Mock/estimated kaynakta ve
+                # kısmi kapsamda None — sahte toplam üretilmez.
+                "cost_usd_estimate": (
+                    round(cost_sum, 6)
+                    if usage_totals["requests"] > 0 and cost_reps_priced == cost_reps_with_requests
+                    else None
+                ),
+                "cost_source": (
+                    None
+                    if usage_totals["requests"] == 0
                     else (
-                        "Tekrarlar farklı kullanım kaynak tipi içerdiği için kaynak 'mixed' olarak raporlanır;"
-                        " değerler Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006)."
-                        if merged_source == "mixed"
-                        else "Token değerleri Model Gateway usage ledger'ındaki fiziksel istek kayıtlarından gelir (ADR-0006); tahmin içermez."
+                        "catalog_estimate"
+                        if cost_reps_priced == cost_reps_with_requests
+                        else ("unavailable" if cost_reps_priced == 0 else "partial_coverage")
                     )
                 ),
+                "currency": "USD" if (usage_totals["requests"] > 0 and cost_reps_priced == cost_reps_with_requests) else None,
             }
             cand["duration_ms"] = round(cand["measured"]["median_duration_ms"], 3)
+            # B kapanışı: adayın yürütme modu + SDK ayrıntısı (dürüst etiket).
+            cand["execution_mode"] = first_execution_mode
+            if first_sdk_info:
+                cand["sdk"] = first_sdk_info
             cand["telemetry"] = runner.build_telemetry(all_events)
             # REV-3 D6: aday hata metni istemciye yansıyabilir → yollar maskelenir.
             cand["error"] = _mask_paths(next((r["error"] for r in reps if r["error"]), None) or "") or None

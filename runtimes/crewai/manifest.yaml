@@ -3,8 +3,10 @@ upstream: https://github.com/crewAIInc/crewAI
 runtime: python
 package: crewai
 release_version: "1.15.47"
-image_digest: "sha256:d3c4b5a6e7f8091a2b3c4d5e6f7a8b9c0d1e2f3a"
-lockfile_sha256: "7654321098abcdef0123456789abcdef01234567"
+# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
+# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
+image_digest: ""
+lockfile_sha256: ""
 docs_revision: "v1.15.47"
 worker_protocol: 1
 # REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
@@ -18,7 +20,7 @@ capabilities:
   hierarchical_crews: declared
   flows: declared
   gateway_compatibility: declared
+# SBOM henüz üretilmedi (artifacts/sbom yok); 'passed' beyanı kanıtsızdı.
 security:
-  sbom_ref: artifacts/sbom/crewai.json
-  scan_status: passed
+  scan_status: not_scanned
 status: ready_cold

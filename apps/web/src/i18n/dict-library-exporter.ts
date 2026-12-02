@@ -7,7 +7,8 @@ export const DICT_LIBRARY_EXPORTER: Record<string, string> = {
   "ADR-0009 VE ADR-0010 SECRET-FREE DIŞA AKTARIM": "ADR-0009 AND ADR-0010 SECRET-FREE EXPORT",
   "Proje Dışa Aktarımı ve Çıktılar": "Project Export & Artifacts",
   "Seçilen adayın pipeline'ını platform bağımlılığı ve gizli anahtar içermeyen taşınabilir bağımsız paket olarak indirin.": "Download the selected candidate's pipeline as a portable, standalone package free of platform dependencies and secrets.",
-  "✓ Secret-Free Denetlendi": "✓ Secret-Free Verified",
+  "Paketler secret taramasından geçer": "Packages pass the secret scan",
+  "Platformdan bağımsız paket (offline çalışır)": "Platform-independent package (runs offline)",
   "Sıfır Platform Bağımlılığı": "Zero Platform Dependencies",
   "Deney durumu: ": "Experiment status: ",
   "Tamamlanan adaylar dışa aktarılabilir.": "Completed candidates can be exported.",
@@ -31,6 +32,6 @@ export const DICT_LIBRARY_EXPORTER: Record<string, string> = {
   "Henüz dışa aktarım yok.": "No exports yet.",
   "gizli anahtar": "secrets",
   "İndir": "Download",
-  "✓ ADR-0009 İzolasyon Garantisi": "✓ ADR-0009 Isolation Guarantee",
-  "Paket oluşturulurken kaynak kod gizli anahtar desenleri için taranır; bulunursa dışa aktarım engellenir. İndirilen paketin SHA-256 özeti sunucuda yeniden doğrulanır.": "While the package is built, the source code is scanned for secret patterns; if any are found the export is blocked. The SHA-256 digest of the downloaded package is re-verified on the server.",
+  "✓ ADR-0009 secret taraması": "✓ ADR-0009 secret scan",
+  "Paket oluşturulurken kaynak kod gizli anahtar desenleri için taranır (sk-… anahtar deseni ve platform master key'i); bulunursa dışa aktarım engellenir. İndirilen paketin SHA-256 özeti sunucuda yeniden doğrulanır. Not: paket offline shim ile koşar, gerçek model entegrasyonu paket sahibine aittir.": "While the package is built, the source code is scanned for secret patterns (the sk-… key pattern and the platform master key); if any are found the export is blocked. The SHA-256 digest of the downloaded package is re-verified on the server. Note: the package runs on the offline shim; wiring a real model is the package owner's responsibility.",
 };

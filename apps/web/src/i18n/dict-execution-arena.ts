@@ -1,10 +1,17 @@
 // Bu dosya alt ajanlar tarafından doldurulur.
 export const DICT_EXECUTION_ARENA: Record<string, string> = {
+  // Dürüstlük notları + mock bandı (denetim düzeltmeleri)
+  "Bu koşular ajanla üretilen framework'e özel işçi koduyla yürütülür; ancak uzman incelemesi bazı adaylarda yapılamadı (sağlayıcı/bütçe).": "These runs execute framework-specific worker code produced by an agent from your approved spec; however, expert review could not run for some candidates (provider/budget).",
+  "Bu koşuların bir bölümü ajanla üretilen framework'e özel işçi koduyla, kalanı referans işçi simülasyonuyla yürütülür; uzman ajan her adayı gereksinimlere göre denetledi.": "Some of these runs execute framework-specific worker code produced by an agent, the rest run the reference worker simulation; the expert agent reviewed every candidate against the requirements.",
+  "Bu koşuların bir bölümü ajanla üretilen kodla, kalanı referans simülasyonla yürütülür; uzman incelemesi bazı adaylarda yapılamadı (sağlayıcı/bütçe).": "Some of these runs execute agent-produced worker code, the rest run the reference simulation; expert review could not run for some candidates (provider/budget).",
+  "⚠ Bu koşular yerleşik mock model ile koşuldu: token sayıları yaklaşık sayım, kalite metrikleri simüle modelden gelir. Gerçek model karşılaştırması için ARENA_PROVIDER_* anahtarlarını yapılandırın.": "⚠ These runs used the built-in mock model: token counts are approximate counters and quality metrics come from the simulated model. Configure ARENA_PROVIDER_* keys for a real model comparison.",
+  "Bazı adaylarda kullanım kaynağı kesin değil (mock/tahminî): yaklaşık toplam": "Some candidates have a non-exact usage source (mock/estimated): approximate total",
+  "Mock (yaklaşık sayım)": "Mock (approximate counting)",
   // PageHeader
   "AŞAMA 3 · ÇALIŞTIRMA ARENASI VE TELEMETRİ": "STAGE 3 · EXECUTION ARENA & TELEMETRY",
   "Çalıştırma Arenası": "Execution Arena",
   "Framework çalışmalarını ve ajan iletişim telemetrisini canlı izleyin.": "Watch framework runs and agent communication telemetry live.",
-  "Her framework'ün yerel işçisi API üzerinden çalıştırılır. İlerleme, usage ledger'dan alınan kesin token kullanımı ve ajan telemetrisi gerçek çalıştırma olaylarından üretilir.": "Each framework runs in its own local worker via the API. Progress, exact token usage from the usage ledger, and agent telemetry are generated from real run events.",
+  "Her framework'ün yerel işçisi API üzerinden çalıştırılır. İlerleme, usage ledger kayıtlarındaki token kullanımı ve ajan telemetrisi gerçek çalıştırma olaylarından üretilir; kullanım kaynağı aday bazında gösterilir.": "Each framework runs in its own local worker via the API. Progress, token usage from the usage ledger records, and agent telemetry are generated from real run events; the usage source is shown per candidate.",
 
   // Actions & status bar
   "İşlem tamamlanamadı.": "The operation could not be completed.",
@@ -130,7 +137,28 @@ export const DICT_EXECUTION_ARENA: Record<string, string> = {
   // REV-3 E4: simülasyon şeffaflığı + bayat/silinmiş deney boş durumu
   "Bu koşular referans işçi simülasyonuyla yürütülür; gerçek SDK entegrasyonu ADR-004 kapsamındadır.":
     "These runs are executed with a reference-worker simulation; real SDK integration is covered by ADR-004.",
+  "Bu koşular, onaylı şartnamenize göre ajanla üretilen framework'e özel işçi koduyla yürütülür; uzman ajan her adayı gereksinimlere göre denetledi.":
+    "These runs execute framework-specific worker code produced by the agent from your approved specification; the expert agent audited every candidate against the requirements.",
   "Bu deney listede bulunamadı": "This experiment was not found in the list",
   "Deney silinmiş veya kalıcı arşive taşınmış olabilir. Aşağıdaki seçiciden başka bir deney seçin.":
     "The experiment may have been deleted or moved to the terminal archive. Pick another experiment from the selector below.",
+
+  // D8: alan-uzmanı inceleme kartı ve aday rozetleri
+  "Uzman İncelemesi": "Expert Review",
+  "Gereksinimlere uygun": "Meets the requirements",
+  "Revizyon gerekliydi": "Revision was required",
+  "düzeltme turu uygulandı": "a repair round was applied",
+  "İşçi kodu ajanla üretildi": "Worker code was produced by the agent",
+  "ajan üretimi": "agent-built",
+  "uzman onaylı": "expert-approved",
+  "revizyon gerektirdi": "needs revision",
+  "SDK koşumu": "SDK run",
+  "Koşu gerçek framework SDK orkestrasyonuyla (pilot venv) yürütüldü; pipeline adımları referans iskeletin aynısıdır": "The run executed on real framework SDK orchestration (pilot venv); pipeline steps are identical to the reference skeleton",
+  "Uzman incelemesi yapılamadı": "The expert review could not run",
+  "Ajan üretimi referans iskeletle sınırlı kaldı": "Agent production fell back to the reference skeleton",
+  "Gereksinim": "Requirement",
+  "Karşılandı mı?": "Covered?",
+  "Evet": "Yes",
+  "Hayır": "No",
+  "İşçi kodu onaylı şartnameye göre ajanla üretildi": "Worker code was produced by the agent from the approved specification",
 };

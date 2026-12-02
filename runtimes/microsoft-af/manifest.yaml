@@ -4,8 +4,10 @@ runtime: python
 package: agent-framework
 # [5-01] 0.1.0 PyPI'da HİÇ YOKTU (ilk sürüm 1.0.0b251001) → güncel stabil 1.26.0.
 release_version: "1.26.0"
-image_digest: "sha256:b1a2c3d4e5f60718293a4b5c6d7e8f9012345678"
-lockfile_sha256: "9876543210abcdef0123456789abcdef01234567"
+# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
+# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
+image_digest: ""
+lockfile_sha256: ""
 docs_revision: "v1.26.0"
 worker_protocol: 1
 # REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
@@ -18,7 +20,7 @@ capabilities:
   streaming: declared
   workflow_executor: declared
   gateway_compatibility: declared
+# SBOM henüz üretilmedi (artifacts/sbom yok); 'passed' beyanı kanıtsızdı.
 security:
-  sbom_ref: artifacts/sbom/microsoft-af.json
-  scan_status: passed
+  scan_status: not_scanned
 status: ready_cold

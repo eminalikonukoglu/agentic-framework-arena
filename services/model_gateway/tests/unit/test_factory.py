@@ -28,6 +28,33 @@ def test_design_key_with_model_builds_live_adapter(monkeypatch) -> None:
     assert isinstance(provider, LiveProviderAdapter)
     assert provider.model_id == "gpt-x"
     assert provider.base_url == "https://api.openai.com/v1"  # openai transport default
+    assert provider.timeout == 60.0  # varsayılan (env verilmezse)
+
+
+def test_request_timeout_env_is_real(monkeypatch) -> None:
+    """Denetim düzeltmesi: plan dokümanında vaat edilen istek zaman aşımı artık
+    GERÇEK bir env'dir — `ARENA_<PREFIX>_REQUEST_TIMEOUT_MS` adaptör bütçesini
+    ayarlar; geçersiz değer sessizce yutulmak yerine patlar."""
+    monkeypatch.setenv("ARENA_DESIGN_API_KEY", "sk-test")
+    monkeypatch.setenv("ARENA_DESIGN_MODEL", "gpt-x")
+    monkeypatch.setenv("ARENA_DESIGN_REQUEST_TIMEOUT_MS", "5000")
+    provider = build_provider("ARENA_DESIGN")
+    assert isinstance(provider, LiveProviderAdapter)
+    assert provider.timeout == 5.0
+
+    monkeypatch.setenv("ARENA_DESIGN_REQUEST_TIMEOUT_MS", "abc")
+    with pytest.raises(ValueError, match="REQUEST_TIMEOUT_MS"):
+        build_provider("ARENA_DESIGN")
+
+    monkeypatch.setenv("ARENA_DESIGN_REQUEST_TIMEOUT_MS", "10")
+    with pytest.raises(ValueError, match="1000"):
+        build_provider("ARENA_DESIGN")
+
+    monkeypatch.setenv("ARENA_DESIGN_TRANSPORT", "opencode")
+    monkeypatch.setenv("ARENA_DESIGN_REQUEST_TIMEOUT_MS", "30000")
+    opencode_provider = build_provider("ARENA_DESIGN")
+    assert isinstance(opencode_provider, OpenCodeServerAdapter)
+    assert opencode_provider.timeout == 30.0
 
 
 def test_opencode_transport_defaults_to_local_base_url(monkeypatch) -> None:

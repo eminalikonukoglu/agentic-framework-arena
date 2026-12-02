@@ -117,11 +117,37 @@ export interface TelemetryLink {
   derived_tokens?: number;
 }
 
+/** D8: alan-uzmanı ajanın üretim sonrası inceleme kararı (build aşaması). */
+export interface ExpertReview {
+  verdict?: "approved" | "needs_revision";
+  summary?: string;
+  findings?: { severity: string; area: string; note: string }[];
+  coverage?: { requirement: string; covered: boolean; note?: string }[];
+  repair_rounds?: number;
+  mode?: string;
+  reason?: string;
+}
+
 export interface Candidate {
   id: string;
   experiment_id: string;
   framework_id: string;
   status: CandidateStatus;
+  /** Aday kodun kaynağı: ajanla üretilen ya da referans iskelet. */
+  code_source?: "agent-refined" | "reference-skeleton";
+  /** Üretim ajanı devreye giremediyse dürüst gerekçe. */
+  refine_note?: string;
+  /** Alan-uzmanı inceleme kararı (verdict + bulgular + gereksinim karşılama). */
+  expert_review?: ExpertReview | null;
+  /** B: yürütme modu — "sdk" (gerçek framework orkestrasyonu) veya "reference". */
+  execution_mode?: "sdk" | "reference" | string;
+  /** B: SDK koşumu ayrıntısı (gerçek SDK sürümleri, import süresi). */
+  sdk?: {
+    sdk_versions?: Record<string, string>;
+    sdk_import_ms?: number;
+    child_model_id?: string;
+    note?: string;
+  };
   metrics: Metrics | null;
   evaluation: Evaluation | null;
   usage: {
@@ -132,7 +158,7 @@ export interface Candidate {
     cached_prompt_tokens?: number;
     requests?: number;
     source: string;
-    /** True when every value is exact (ledger / no model calls), false when derived or estimated. */
+    /** True when every value is exact (provider-reported or BPE-derived); false for estimated or mock counters. */
     exact?: boolean;
     note: string;
   } | null;

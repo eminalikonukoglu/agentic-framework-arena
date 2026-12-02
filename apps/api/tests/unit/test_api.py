@@ -61,7 +61,10 @@ def test_full_experiment_to_export_lifecycle(client: TestClient) -> None:
     # 7. Run experiment
     res_run = client.post(f"/v1/experiments/{exp_id}/run")
     assert res_run.status_code == 202
-    for _ in range(100):  # the run is asynchronous: wait until it finishes
+    # the run is asynchronous: wait until it finishes (5s of 0.05s ticks
+    # flaked under machine load; a real hang still fails, just later)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
         if client.get(f"/v1/experiments/{exp_id}").json()["status"] == "completed":
             break
         time.sleep(0.05)

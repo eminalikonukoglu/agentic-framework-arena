@@ -60,6 +60,32 @@ async def test_live_provider_probe_reports_all_capabilities() -> None:
 
 
 @pytest.mark.asyncio
+async def test_live_provider_missing_usage_without_bpe_is_estimated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Denetim düzeltmesi ([4-06] litellm tarafı): BPE tokenlaştırıcı hazır
+    DEĞİLKEN provider usage da raporlamıyorsa chars/4 sayımı 'derived (kesin)'
+    etiketi giymemeli — dürüst etiket 'estimated'."""
+    import arena_gateway.adapters.litellm_provider as mod
+
+    monkeypatch.setattr(mod, "token_counter_available", lambda: False)
+    body = {
+        "id": "resp_no_usage",
+        "choices": [{"message": {"role": "assistant", "content": "tamam"}, "finish_reason": "stop"}],
+        # usage yok
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=body)
+
+    _patch_client(monkeypatch, handler)
+    result = await _adapter().complete([{"role": "user", "content": "selam"}], max_tokens=8000)
+    usage = result["usage"]
+    assert usage.usage_source == "estimated"  # UsageRecord nesnesi
+    assert usage.total_tokens > 0
+
+
+@pytest.mark.asyncio
 async def test_live_provider_retries_429_and_honors_retry_after(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

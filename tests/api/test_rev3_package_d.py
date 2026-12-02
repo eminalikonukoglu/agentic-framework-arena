@@ -67,12 +67,24 @@ def test_experiment_cancel_propagates_inward(monkeypatch):
 
 
 def test_all_manifests_declare_simulation_not_verification():
-    """D3: 10 manifest'te simulation/implementation alanları var, iddialar declared."""
+    """D3: 10 manifest'te simulation/implementation alanları var, iddialar declared.
+
+    B kapanışı güncellemesi: langgraph + google-adk artık pilot venv'inde
+    GERÇEK SDK orkestrasyonuyla koşulduğu için `sdk-integration/native-worker`
+    beyan eder (tests/api/test_pilot_sdk_bridge.py bunu gerçekten doğrular);
+    diğer 8 framework dürüstçe `reference-worker/embedded-sim` kalır. Her iki
+    durumda da capability iddiası `declared` (doğrulanmamış) olmalı.
+    """
     assert len(runner.DEFAULT_FRAMEWORKS) == 10
+    sdk_integrated = {"langgraph", "google-adk"}
     for framework_id in runner.DEFAULT_FRAMEWORKS:
         manifest = runner.load_manifest(framework_id)
-        assert manifest.get("simulation") == "reference-worker", framework_id
-        assert manifest.get("implementation") == "embedded-sim", framework_id
+        if framework_id in sdk_integrated:
+            assert manifest.get("simulation") == "sdk-integration", framework_id
+            assert manifest.get("implementation") == "native-worker", framework_id
+        else:
+            assert manifest.get("simulation") == "reference-worker", framework_id
+            assert manifest.get("implementation") == "embedded-sim", framework_id
         caps = manifest.get("capabilities") or {}
         assert caps, framework_id
         for name, level in caps.items():

@@ -25,7 +25,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 def _create_experiment(client: TestClient, **task: object) -> str:
     project = client.post("/v1/projects", json={"name": "t"}).json()
-    task_data = {"objective": "SÃ¶zleÅŸme Ã§eliÅŸkileri", "frameworks": DEFAULT_FRAMEWORKS, **task}
+    task_data = {"objective": "Sözleşme çelişkileri", "frameworks": DEFAULT_FRAMEWORKS, **task}
     spec = client.post(f"/v1/projects/{project['id']}/specs", json={"task_data": task_data}).json()
     assert client.post(f"/v1/specs/{spec['id']}/approve", params={"expected_hash": spec["spec_hash"]}).status_code == 200
     exp = client.post("/v1/experiments", json={"spec_id": spec["id"]})
@@ -34,7 +34,9 @@ def _create_experiment(client: TestClient, **task: object) -> str:
 
 
 def _wait(client: TestClient, exp_id: str, final: set[str]) -> dict:
-    deadline = time.monotonic() + 30
+    # 30s, tam yük altındaki 10-aday × çok-tekrarlı mock koşularını kesiyordu
+    # (koşu ~33 sn'de tamamlanıyor); makine yükü sallantıya çeviriyordu.
+    deadline = time.monotonic() + 120
     while True:
         body = client.get(f"/v1/experiments/{exp_id}").json()
         if body["status"] in final:
@@ -64,7 +66,9 @@ def test_full_flow(client: TestClient) -> None:
     for cand in by_fw.values():
         assert cand["status"] == "completed"
         assert cand["evaluation"]["schema_pass"] is True
-        assert cand["usage"]["source"] == "measured"  # F-36: mock measures its own deterministic calls
+        assert cand["usage"]["source"] == "mock"  # mock sağlayıcı yaklaşık sayım: dürüst "mock" kaynağı
+        assert cand["usage"]["cost_source"] == "unavailable"  # mock: katalog maliyeti üretilmez
+        assert cand["usage"]["cost_usd_estimate"] is None
         assert cand["usage"]["total_tokens"] > 0
         assert cand["usage"]["requests"] >= 1
         # exact ledger arithmetic: total is strictly prompt + completion (ADR-0006)
@@ -87,7 +91,7 @@ def test_full_flow(client: TestClient) -> None:
     assert len(comparison["comparisons"]) == 10
     assert comparison["execution"] == "reference_worker"
     assert all(len(row["measured"]["runs"]) == 2 for row in comparison["comparisons"])
-    assert all(run["usage_source"] == "measured" for row in comparison["comparisons"] for run in row["measured"]["runs"])
+    assert all(run["usage_source"] == "mock" for row in comparison["comparisons"] for run in row["measured"]["runs"])
     report = client.get(f"/v1/experiments/{exp_id}/report.md")
     assert report.status_code == 200
     assert report.headers["content-type"].startswith("text/markdown")

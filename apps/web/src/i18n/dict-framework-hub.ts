@@ -102,6 +102,7 @@ export const DICT_FRAMEWORK_HUB: Record<string, string> = {
   "Öne Çıkan Kullanım Alanları": "Notable Use Cases",
   "Mimari Şema": "Architecture Schema",
   "Performans Profili": "Performance Profile",
+  "Katalog profili — ölçülen değer değildir; gerçek koşum skorları Çalıştırma Arenasında üretilir.": "Catalog profile — not a measured value; real run scores are produced in the Execution Arena.",
   "Kalite": "Quality",
   "Hız": "Speed",
   "Token Verimliliği": "Token Efficiency",

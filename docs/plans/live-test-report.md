@@ -32,10 +32,11 @@ a separate run; the token values differ.)
   zombie check after the restart also worked correctly). Failures are recorded as a measured outcome
   — there is no retry (`runner.py`: "worker failure is a measured outcome").
 - **Permanent fix:** `opencode_provider.py` (stateless path) no longer falls back to the server
-  default immediately when a model reference returns 404; it first retries twice with the same
-  reference (2s/4s backoff) and only falls back to the default if the 404 persists. Transient
-  registry-reload windows no longer break runs, while a permanently wrong reference is still handled
-  gracefully as before.
+  default when a model reference returns 404. It first retries twice with the same reference
+  (2s/4s backoff); if the 404 persists it now **fails loudly** (`GATEWAY_MODEL_UNRESOLVED`)
+  instead of silently switching models — the single-model lock (F-06) stays honest. Transient
+  registry-reload windows no longer break runs, and a permanently wrong reference is surfaced
+  to the user rather than silently re-pointed.
 - **Snapshot consistency:** `experiments.start()` now refreshes the candidate's `code` field from
   the current skeleton on disk at the start of the run; the inconsistency between a stale snapshot
   left over from a previous run and the event stream can no longer occur.

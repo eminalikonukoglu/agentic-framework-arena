@@ -6,7 +6,7 @@ import time
 from typing import Any, AsyncIterator
 import httpx
 from arena_contracts import CapabilityStatus, UsageRecord, UsageSource
-from arena_gateway.domain.token_counter import count_tokens
+from arena_gateway.domain.token_counter import count_tokens, token_counter_available
 from arena_kernel.errors import ArenaError
 
 _PROBE_CAPABILITIES = ("tool_calling", "streaming", "structured_output", "usage_reporting")
@@ -151,12 +151,20 @@ class LiveProviderAdapter:
             prompt_tokens = int(raw_usage.get("prompt_tokens", 0))
             completion_tokens = int(raw_usage.get("completion_tokens", 0))
             usage_source = UsageSource.PROVIDER_REPORTED
-        else:
+        elif token_counter_available():
             # Provider did not report usage: derive counts with the open-source
             # tiktoken BPE tokenizer instead of reporting zeros.
             prompt_tokens = count_tokens(prompt_text)
             completion_tokens = count_tokens(completion_text)
             usage_source = UsageSource.DERIVED
+        else:
+            # [4-06] BPE hazır değilse chars/4 heuristiği "exact" DEĞİLDİR —
+            # opencode yolundaki düzeltme burada da uygulanır (denetim bulgusu:
+            # litellm yolu sessizce chars/4 sayıp "derived/kesin" etiketi
+            # giydiriyordu). Dürüst etiket: "estimated".
+            prompt_tokens = max(1, (len(prompt_text) + 3) // 4)
+            completion_tokens = max(1, (len(completion_text) + 3) // 4)
+            usage_source = UsageSource.ESTIMATED
         total_tokens = prompt_tokens + completion_tokens  # Strict no double count
 
         usage = UsageRecord(

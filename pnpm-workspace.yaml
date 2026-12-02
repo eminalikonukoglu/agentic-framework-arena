@@ -1,7 +1,8 @@
 packages:
   - "apps/*"
   - "packages/contracts/typescript"
-  - "packages/worker-sdk/typescript"
+  # Not: packages/worker-sdk/typescript henüz yazılmadı (build plan F6.1);
+  # var olmayan dizini işaret etmek pnpm'i yanıltıcı uyarıya itiyordu.
 
 allowBuilds:
   esbuild: true

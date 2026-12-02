@@ -14,7 +14,55 @@
   "held_out_samples": [
     {
       "path": "held-out/eval1.txt",
-      "sha256": "3f05dc2f9ed99c65736c3b8418b742af48ccdb15b0d0394d9054c1e6b205d648"
+      "sha256": "3f05dc2f9ed99c65736c3b8418b742af48ccdb15b0d0394d9054c1e6b205d648",
+      "aspects": [
+        {
+          "id": "conflict-deadline",
+          "aspect": "teslim tarihi",
+          "keywords": [
+            "teslim tarihi",
+            "tarihler çelişiyor",
+            "15 ocak",
+            "28 şubat"
+          ]
+        },
+        {
+          "id": "conflict-budget",
+          "aspect": "bütçe",
+          "keywords": [
+            "bütçe",
+            "tutarlar çelişiyor",
+            "100.000",
+            "120.000"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "held-out/eval2.txt",
+      "sha256": "78ef154589b1fd102b63113292310bf167b3d3942048ffe589f07aa1926cab5f",
+      "aspects": [
+        {
+          "id": "conflict-deadline",
+          "aspect": "teslim tarihi",
+          "keywords": [
+            "teslim tarihi",
+            "tarihler çelişiyor",
+            "15 ocak",
+            "28 şubat"
+          ]
+        },
+        {
+          "id": "conflict-budget",
+          "aspect": "bütçe",
+          "keywords": [
+            "bütçe",
+            "tutarlar çelişiyor",
+            "100.000",
+            "120.000"
+          ]
+        }
+      ]
     }
   ]
 }

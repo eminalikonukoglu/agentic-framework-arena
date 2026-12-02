@@ -64,16 +64,18 @@ async def refine_candidate(
     objective: str,
     skeleton_source: str,
     task_context: dict[str, Any] | None = None,
+    feedback: list[str] | None = None,
 ) -> tuple[str | None, str]:
-    """Aday kaynağını becerili ajanla zenginleştir.
+    """Aday kaynağını becerili ajanla üret.
 
     Dönüş ``(code, reason)``: kod ``None`` ise neden metni olayla raporlanır ve
-    referans iskelet aynen korunur.
+    referans iskelet aynen korunur. ``feedback`` doluysa uzman incelemesinin
+    bulgularını gideren bir DÜZELTME turu çalışır (aynı katı doğrulama geçidi).
     """
     provider = build_provider("ARENA_DESIGN")
     if provider is None:
         return None, "design provider not configured"
-    system, user = refinement_messages(framework_id, objective, skeleton_source, task_context)
+    system, user = refinement_messages(framework_id, objective, skeleton_source, task_context, feedback)
     messages = [
         {"role": "system", "content": system},
         {"role": "user", "content": user},

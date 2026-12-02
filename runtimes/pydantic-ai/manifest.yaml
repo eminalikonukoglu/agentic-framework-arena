@@ -3,8 +3,10 @@ upstream: https://github.com/pydantic/pydantic-ai
 runtime: python
 package: pydantic-ai
 release_version: "2.77.0"
-image_digest: "sha256:f5e6d7c8b9a01b2c3d4e5f6a7b8c9d0e1f2a3b4c"
-lockfile_sha256: "5432109876abcdef0123456789abcdef01234567"
+# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
+# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
+image_digest: ""
+lockfile_sha256: ""
 docs_revision: "v2.77.0"
 worker_protocol: 1
 # REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
@@ -18,7 +20,7 @@ capabilities:
   typed_dependencies: declared
   structured_output: declared
   gateway_compatibility: declared
+# SBOM henüz üretilmedi (artifacts/sbom yok); 'passed' beyanı kanıtsızdı.
 security:
-  sbom_ref: artifacts/sbom/pydantic-ai.json
-  scan_status: passed
+  scan_status: not_scanned
 status: ready_cold

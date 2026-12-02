@@ -63,7 +63,11 @@ class SkillPack:
             "   `conflict_count` int) exactly like the reference skeleton.\n"
             "5. Adapt the pipeline to the user's task objective where it improves fidelity — step names,\n"
             "   agent roles, system prompts and orchestration order may change; the I/O contract may not.\n"
-            "6. Output ONLY the complete Python file content. No markdown fences, no explanations."
+            "6. This is a real production step, not a sketch: the output IS the pipeline that will run in\n"
+            "   the benchmark and be reviewed by a domain-expert agent against the user's approved\n"
+            "   requirements (objective, scope answers, acceptance criteria). Ground the pipeline in the\n"
+            "   supplied task context — implement the task's actual steps and vocabulary.\n"
+            "7. Output ONLY the complete Python file content. No markdown fences, no explanations."
         )
 
 
@@ -120,8 +124,15 @@ def refinement_messages(
     objective: str,
     skeleton_source: str,
     task_context: dict[str, Any] | None = None,
+    feedback: list[str] | None = None,
 ) -> tuple[str, str]:
-    """(system, user) mesaj çifti: beceri paketi + görev + referans iskelet."""
+    """(system, user) mesaj çifti: beceri paketi + görev + referans iskelet.
+
+    ``task_context`` onaylı şartnameden türetilen üretim bağlamıdır (kapsam
+    yanıtları, kabul kriteri, görev akışı…). ``feedback`` doluysa bu bir
+    düzeltme turudur: alan-uzmanı incelemesinin bulguları istemeye eklenir ve
+    ajan bu bulguları gidermek zorundadır.
+    """
     pack = load_skill_pack(framework_id)
     entrypoint = _ENTRYPOINT_RE.search(skeleton_source)
     entry_name = entrypoint.group(1) if entrypoint else "run_pipeline"
@@ -129,16 +140,27 @@ def refinement_messages(
     if task_context:
         import json
 
-        context_block = "\nAdditional task context (JSON):\n" + json.dumps(task_context, ensure_ascii=False)[:4000]
+        context_block = "\nApproved task requirements — the pipeline MUST serve these (JSON):\n" + json.dumps(
+            task_context, ensure_ascii=False
+        )[:4000]
     user = (
         f"Task objective from the approved spec:\n{objective.strip()[:4000]}\n"
         f"{context_block}\n\n"
-        f"Reference skeleton for {pack.display_name} (entrypoint: {entry_name}). Refine it for the task:\n"
+        f"Reference skeleton for {pack.display_name} (entrypoint: {entry_name}). Produce the real, "
+        "framework-idiomatic implementation for this task — the refined source replaces the skeleton "
+        "in the benchmark run:\n"
         "```python\n"
         f"{skeleton_source}\n"
         "```\n"
-        "Return the refined complete Python file only."
     )
+    if feedback:
+        bullets = "\n".join(f"- {item.strip()[:400]}" for item in feedback[:6] if item and item.strip())
+        if bullets:
+            user += (
+                "\nDomain-expert review findings that MUST be fixed in this revision:\n"
+                f"{bullets}\n"
+            )
+    user += "Return the refined complete Python file only."
     return pack.system_prompt(), user
 
 

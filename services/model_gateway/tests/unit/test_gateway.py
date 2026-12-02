@@ -86,8 +86,10 @@ async def test_usage_ledger_and_mock_provider_ac12() -> None:
     assert totals["requests_count"] == 3
     # Total tokens is strictly prompt + completion, no double count of reasoning
     assert totals["total_tokens"] == totals["prompt_tokens"] + totals["completion_tokens"]
-    assert totals["reasoning_tokens"] == 15  # 5 per call
-    assert totals["usage_source"] == "measured"
+    # Dürüst mock sözleşmesi: mock ayrı bir reasoning akışı üretmez (0),
+    # kaynak da "mock"tur — "measured/exact" iddiası kaldırıldı (denetim bulgusu).
+    assert totals["reasoning_tokens"] == 0
+    assert totals["usage_source"] == "mock"
 
 
 def test_model_gateway_records_exact_usage(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -100,19 +102,20 @@ def test_model_gateway_records_exact_usage(monkeypatch: pytest.MonkeyPatch) -> N
         candidate_id="can_gateway",
         phase="benchmark",
         step="analyze_conflicts",
-        payload={"documents": ["Teslim 15 Ocak 2027. BÃ¼tÃ§e 100.000 USD."]},
+        payload={"documents": ["Teslim 15 Ocak 2027. Bütçe 100.000 USD."]},
     )
     gateway.complete(
         run_id="run_gateway_exact",
         candidate_id="can_gateway",
         phase="benchmark",
         step="generate_report",
-        payload={"documents": ["Teslim 15 Ocak 2027. BÃ¼tÃ§e 100.000 USD."], "conflicts": []},
+        payload={"documents": ["Teslim 15 Ocak 2027. Bütçe 100.000 USD."], "conflicts": []},
     )
 
     totals = gateway.run_usage("run_gateway_exact")
     assert totals["requests_count"] == 2
-    assert totals["usage_source"] == "measured"
+    # Mock yolu artık dürüst "mock" kaynağı kullanır (yaklaşık sayım; exact değil).
+    assert totals["usage_source"] == "mock"
     assert totals["total_tokens"] == totals["prompt_tokens"] + totals["completion_tokens"]
     assert totals["total_tokens"] > 0
     assert first["usage"]["total_tokens"] == first["usage"]["prompt_tokens"] + first["usage"]["completion_tokens"]

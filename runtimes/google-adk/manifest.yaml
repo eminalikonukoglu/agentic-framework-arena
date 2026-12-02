@@ -3,21 +3,25 @@ upstream: https://github.com/google/adk-python
 runtime: python
 package: google-adk
 release_version: "2.15.1"
-image_digest: "sha256:d41d8cd98f00b204e9800998ecf8427e"
-lockfile_sha256: "cf23df2207d99a74fbe169e3eba035e633b65d94"
+# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
+# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
+image_digest: ""
+lockfile_sha256: ""
 docs_revision: "v2.15.1"
 worker_protocol: 1
-# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
-# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
-# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
-simulation: reference-worker
-implementation: embedded-sim
+# REV-3 D3 → B kapanışı (2026-12-02): koşular artık pilot venv'inde GERÇEK
+# ADK orkestrasyonuyla (SequentialAgent + InMemoryRunner) yürütülebiliyor
+# (sdk_executor + benchmarks/pilot/sdk_bridge). Ortam hazır değilse koşum
+# dürüst `sdk.fallback` olayıyla referans işçiye düşer — asla "sdk" gösterilmez.
+# capability değerleri hâlâ beyandır (declared); platform doğrulaması ADR-004.
+simulation: sdk-integration
+implementation: native-worker
 capabilities:
   tool_calling: declared
   streaming: declared
   hierarchical_agents: declared
   gateway_compatibility: declared
+# SBOM henüz üretilmedi (artifacts/sbom yok); 'passed' beyanı kanıtsızdı.
 security:
-  sbom_ref: artifacts/sbom/google-adk.json
-  scan_status: passed
+  scan_status: not_scanned
 status: ready_cold
