@@ -39,7 +39,6 @@ services:
       ARENA_DESIGN_TRANSPORT: ${ARENA_DESIGN_TRANSPORT:-openai}
       ARENA_STATE_FILE: /app/data/arena_state.json
       DATABASE_URL: postgresql+psycopg://arena:arena_secret@postgres:5432/agentic_arena
-      ARENA_MASTER_KEY: ${ARENA_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
     ports:
       - "127.0.0.1:8000:8000"
     volumes:

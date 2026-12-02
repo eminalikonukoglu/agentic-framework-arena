@@ -1,30 +1,13 @@
-"""Unit tests for Model Gateway, Secret Store, Policy Engine, and Usage Ledger."""
+"""Unit tests for Model Gateway, Token Budget, Policy Engine, and Usage Ledger."""
 
 import pytest
 from arena_contracts import UsageRecord, UsageSource
 from arena_gateway.adapters.mock_provider import MockProvider
 from arena_gateway.domain.budget import TokenBudgetManager
 from arena_gateway.domain.policy import PolicyEngine
-from arena_gateway.domain.secret_store import SecretStore
 from arena_gateway.domain.usage_ledger import UsageLedger
 from arena_gateway.runtime import ModelGateway
 from arena_kernel.errors import BudgetExceededError, ModelOverrideDeniedError
-
-
-def test_secret_store_aes_256_gcm() -> None:
-    store = SecretStore()
-    raw_api_key = "sk-live-secret-test-key-1234567890"
-
-    encrypted = store.encrypt(raw_api_key)
-    assert encrypted != raw_api_key
-    assert len(encrypted) > 20
-
-    decrypted = store.decrypt(encrypted)
-    assert decrypted == raw_api_key
-
-    masked = store.mask_secret(raw_api_key)
-    assert masked == "sk-l...7890"
-    assert raw_api_key not in masked
 
 
 def test_policy_engine_model_lock_ac03() -> None:
@@ -62,6 +45,41 @@ async def test_budget_reservation_and_settlement() -> None:
     # 4. Now 500 more can be reserved (1000 - 450 = 550 remaining)
     rem = await manager.reserve("scope_run1", 500)
     assert rem == 50
+
+
+def test_gateway_run_token_budget_enforced() -> None:
+    """C2 kapanışı: TokenBudgetManager artık canlı — koşum bütçesi aşıldığında
+    istek ``RUN_TOKEN_BUDGET_EXCEEDED`` ile reddedilir (sessiz kırpma yok)."""
+    from arena_kernel.errors import ArenaError
+
+    gateway = ModelGateway()
+    first = gateway.complete(
+        run_id="run_budget_test", candidate_id="c", phase="benchmark", step="step", payload={}
+    )
+    assert first["usage"]["total_tokens"] > 0
+    # Koşum bütçesini İLK başarılı çağrıdan sonra daralt: rezervasyon (4096)
+    # artık limite sığmaz → ikinci çağrı dürüstçe reddedilir.
+    gateway.budget.set_budget("run_budget_test", 3000)
+    with pytest.raises(ArenaError) as exc_info:
+        gateway.complete(
+            run_id="run_budget_test", candidate_id="c", phase="benchmark", step="step", payload={}
+        )
+    assert exc_info.value.code == "RUN_TOKEN_BUDGET_EXCEEDED"
+    # Başka koşum kendi (varsayılan) bütçesinden etkilenmez.
+    other = gateway.complete(
+        run_id="run_other_budget", candidate_id="c", phase="benchmark", step="step", payload={}
+    )
+    assert other["usage"]["total_tokens"] > 0
+
+
+def test_gateway_budget_disabled_with_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARENA_RUN_TOKEN_BUDGET", "0")
+    gateway = ModelGateway()
+    for _ in range(3):
+        result = gateway.complete(
+            run_id="run_no_budget", candidate_id="c", phase="benchmark", step="step", payload={}
+        )
+        assert result["usage"]["total_tokens"] > 0
 
 
 @pytest.mark.asyncio

@@ -41,7 +41,8 @@ def _pascal(name: str) -> str:
 
 
 def _nice_pascal(scope: str) -> str:
-    """Kapsam yolunu koruyan PascalCase: 'FrameworkManifest.security' → 'FrameworkManifestSecurity'."""
+    """Kapsam yolunu koruyan PascalCase ('FrameworkManifest.security' →
+    'FrameworkManifestSecurity' — 100 kolon sınırına sığan docstring)."""
     parts = re.split(r"[._\-]", scope)
     return "".join(part[0].upper() + part[1:] for part in parts if part)
 
@@ -63,7 +64,9 @@ class Generator:
             title = schema.get("title") or _pascal(Path(filename).stem)
             self._assign_nested_names(schema, title, title, root=True)
 
-    def _assign_nested_names(self, schema: dict[str, Any], scope: str, visitor_name: str, *, root: bool) -> None:
+    def _assign_nested_names(
+        self, schema: dict[str, Any], scope: str, visitor_name: str, *, root: bool
+    ) -> None:
         """Ziyaretçilerin kapsam sözleşmesiyle birebir aynı yolu izleyip iç tip adlarını ayırır.
 
         Kural: KÖK şema düğümü ziyaretçide doğrudan title ile üretilir (kayıt
@@ -79,7 +82,9 @@ class Generator:
         types = schema.get("type")
         if isinstance(types, list):
             for single in types:
-                self._assign_nested_names({**schema, "type": single}, scope, visitor_name, root=False)
+                self._assign_nested_names(
+                    {**schema, "type": single}, scope, visitor_name, root=False
+                )
             return
         if types != "object" and "properties" not in schema:
             return
@@ -99,7 +104,8 @@ class Generator:
             self.nested_names[scope] = candidate
             child_prefix = candidate
         for prop, subschema in properties.items():
-            self._assign_nested_names(subschema, f"{child_prefix}.{prop}", f"{child_prefix}.{prop}", root=False)
+            child_scope = f"{child_prefix}.{prop}"
+            self._assign_nested_names(subschema, child_scope, child_scope, root=False)
 
     # ------------------------------------------------------------------ helpers
     def _ts_inline(self, schema: dict[str, Any], scope: str) -> str:
@@ -109,7 +115,11 @@ class Generator:
             return json.dumps(schema["const"])
         types = schema.get("type")
         if isinstance(types, list):
-            mapped = [self._ts_inline({**schema, "type": single}, scope) for single in types if single != "null"]
+            mapped = [
+                self._ts_inline({**schema, "type": single}, scope)
+                for single in types
+                if single != "null"
+            ]
             nulls = ["null"] if "null" in types else []
             return " | ".join([*mapped, *nulls]) if mapped or nulls else "unknown"
         if types == "string":
@@ -124,11 +134,11 @@ class Generator:
                 # items tanımsız dizi = serbest dizi (ör. ErrorBody.details) — dürüst gevşek tip.
                 return "readonly unknown[]"
             return f"readonly {self._ts_inline(items, scope)}[]"
-        if types == "object":
+        if types == "object" or (types is None and "properties" in schema):
             return self._ts_object_type(schema, scope)
-        if types is None and "properties" in schema:
-            return self._ts_object_type(schema, scope)
-        raise ValueError(f"Desteklenmeyen TS şema düğümü: {schema!r} (kapsam: {scope})")
+        raise ValueError(
+            f"Desteklenmeyen TS şema düğümü (kapsam: {scope}): " + json.dumps(schema)[:120]
+        )
 
     def _ts_object_type(self, schema: dict[str, Any], scope: str) -> str:
         properties = schema.get("properties")
@@ -159,7 +169,11 @@ class Generator:
             return f"Literal[{json.dumps(schema['const'])}]"
         types = schema.get("type")
         if isinstance(types, list):
-            mapped = [self._py_inline({**schema, "type": single}, scope) for single in types if single != "null"]
+            mapped = [
+                self._py_inline({**schema, "type": single}, scope)
+                for single in types
+                if single != "null"
+            ]
             nulls = ["None"] if "null" in types else []
             return " | ".join([*mapped, *nulls]) if mapped or nulls else "object"
         if types in _PY_PRIMITIVES:
@@ -169,11 +183,11 @@ class Generator:
             if not items:
                 return "list[object]"
             return f"list[{self._py_inline(items, scope)}]"
-        if types == "object":
+        if types == "object" or (types is None and "properties" in schema):
             return self._py_object_type(schema, scope)
-        if types is None and "properties" in schema:
-            return self._py_object_type(schema, scope)
-        raise ValueError(f"Desteklenmeyen Py şema düğümü: {schema!r} (kapsam: {scope})")
+        raise ValueError(
+            f"Desteklenmeyen Py şema düğümü (kapsam: {scope}): " + json.dumps(schema)[:120]
+        )
 
     def _py_object_type(self, schema: dict[str, Any], scope: str) -> str:
         properties = schema.get("properties")
@@ -205,7 +219,8 @@ class Generator:
         try:
             return self.nested_names[scope]
         except KeyError as exc:  # pragma: no cover — üretici hatası: sessiz ad uydurma yok
-            raise ValueError(f"İç tip adı atanmamış: {scope}") from exc
+            message = f"İç tip adı atanmamış: {scope}"
+            raise ValueError(message) from exc
 
     # ------------------------------------------------------------------- emit
     def generate(self) -> tuple[str, str]:
@@ -231,7 +246,8 @@ class Generator:
             title = schema.get("title") or _pascal(Path(filename).stem)
             required = list(schema.get("required") or [])
             if schema.get("type") != "object" or not schema.get("properties"):
-                raise ValueError(f"{filename}: üretici yalnız object şemaları destekler (title={title})")
+                message = f"{filename}: üretici yalnız object şemaları destekler (title={title})"
+                raise ValueError(message)
             self.ts_lines.append("")
             self.ts_lines.append(f"// --- {filename} ---")
             self.ts_lines.append(self._ts_interface(title, schema, required))
@@ -258,7 +274,8 @@ def load_schemas() -> list[tuple[str, dict[str, Any]]]:
         schema = json.loads(path.read_text(encoding="utf-8"))
         schemas.append((path.name, schema))
     if not schemas:
-        raise RuntimeError(f"Şema bulunamadı: {SCHEMA_DIR}")
+        message = f"Şema bulunamadı: {SCHEMA_DIR}"
+        raise RuntimeError(message)
     return schemas
 
 
@@ -268,7 +285,9 @@ def render() -> tuple[str, str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Drift kontrolü: üret ve karşılaştır, yazma")
+    parser.add_argument(
+        "--check", action="store_true", help="Drift kontrolü: üret ve karşılaştır, yazma"
+    )
     args = parser.parse_args()
 
     ts_text, py_text = render()

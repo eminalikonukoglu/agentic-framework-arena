@@ -399,6 +399,14 @@ def create_app() -> FastAPI:
         persist_ok = bool(state.persist_healthy)
         fixture_ok = bool(fixture.get("integrity_verified"))
         healthy = persist_ok and fixture_ok
+        # C2 kapanışı: DB arşivi dürüst durumu (kapalıysa nedeni açıkça yazar;
+        # arşiv hazırlik kararına ETKİ ETMEZ — doğruluk kaynağı dosya state'tir).
+        try:
+            from arena_api.db.archive import archive_status
+
+            db_archive = archive_status()
+        except Exception:  # noqa: BLE001 — teşhis alanı asla hazırliği bozmasın
+            db_archive = {"enabled": False, "note": "arşiv durumu okunamadı"}
         return JSONResponse(
             status_code=status.HTTP_200_OK if healthy else status.HTTP_503_SERVICE_UNAVAILABLE,
             content={
@@ -406,6 +414,7 @@ def create_app() -> FastAPI:
                 "persist_healthy": persist_ok,
                 "fixture_verified": fixture_ok,
                 "last_persist_error": state.last_persist_error,
+                "db_archive": db_archive,
             },
         )
 

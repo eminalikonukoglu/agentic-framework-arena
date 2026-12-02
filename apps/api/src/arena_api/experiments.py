@@ -978,6 +978,12 @@ class ArenaState:
         """Async finalize for the orchestrator: sidecar fsyncs off the lock, off the loop."""
         if exp["status"] not in TERMINAL:
             return
+        # C2 kapanışı: ARENA_DATABASE_URL verildiyse terminal deney kalıcı
+        # arşive yansıtılır — adaylar hâlâ bellekte (offload'dan ÖNCE), böylece
+        # sorgulanabilir kopya eksiksizdir. Arşiv hatası koşuyu ASLA etkilemez.
+        snapshot = self._archive_snapshot(exp)
+        if snapshot is not None:
+            await asyncio.to_thread(self._mirror_archive, snapshot)
         with self.lock:
             prep = self._prepare_terminal_offload(exp)
         self.save()
@@ -1020,6 +1026,45 @@ class ArenaState:
         exp["terminal_total"] = len(cands)
         return True
 
+    def _archive_snapshot(self, exp: dict[str, Any]) -> dict[str, Any] | None:
+        """Arşiv aynası için terminal anlık görüntüsü (kilit altında, adaylar dahil)."""
+        with self.lock:
+            if exp["status"] not in TERMINAL:
+                return None
+            return {
+                "id": exp["id"],
+                "project_id": exp.get("project_id") or "default",
+                "spec_id": exp.get("spec_id") or f"spec_{exp['id']}",
+                "spec_hash": exp.get("spec_hash") or "",
+                "objective": exp.get("objective", ""),
+                "model_snapshot": exp.get("model_snapshot") or "",
+                "status": exp["status"],
+                "started_at": exp.get("started_at"),
+                "completed_at": exp.get("finished_at"),
+                "candidates": [
+                    {
+                        "id": cid,
+                        "framework_id": self.candidates[cid]["framework_id"],
+                        "status": self.candidates[cid]["status"],
+                        "metrics": self.candidates[cid].get("metrics"),
+                        "evaluation": self.candidates[cid].get("evaluation"),
+                        "usage": self.candidates[cid].get("usage"),
+                    }
+                    for cid in exp["candidates"]
+                    if cid in self.candidates
+                ],
+            }
+
+    def _mirror_archive(self, snapshot: dict[str, Any]) -> bool:
+        """Arşiv aynası (thread'de çalışır); sqlalchemy yalnız ihtiyaç anında import edilir."""
+        try:
+            from arena_api.db.archive import mirror_experiment
+
+            return mirror_experiment(snapshot, snapshot["candidates"])
+        except Exception as exc:  # noqa: BLE001 — arşiv asla koşuyu etkilemez
+            logger.warning("db archive unavailable for %s: %s", snapshot.get("id"), exc)
+            return False
+
     def _finalize_terminal_offload(self, exp: dict[str, Any]) -> bool:
         """SYNC terminal housekeeping for the zombie heal and the startup migration
         (both rare/synchronous paths). Never raises; returns True when any
@@ -1028,6 +1073,10 @@ class ArenaState:
         keeps the fsync'd writes off the state lock."""
         if exp["status"] not in TERMINAL:
             return False
+        # C2 kapanışı: senkron yol (zombie heal / startup migrasyonu) da arşive yansıtır.
+        snapshot = self._archive_snapshot(exp)
+        if snapshot is not None:
+            self._mirror_archive(snapshot)
         with self.lock:
             prep = self._prepare_terminal_offload(exp)
         changed = prep["events_payload"] is not None or prep["candidates_payload"] is not None

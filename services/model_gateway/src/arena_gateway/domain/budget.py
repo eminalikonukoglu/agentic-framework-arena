@@ -15,9 +15,10 @@ class BudgetState:
 class TokenBudgetManager:
     """Thread-safe and async atomic budget reservation."""
 
-    def __init__(self) -> None:
+    def __init__(self, default_limit: int = 100000) -> None:
         self._budgets: dict[str, BudgetState] = {}
         self._lock = asyncio.Lock()
+        self._default_limit = max(0, default_limit)
 
     def set_budget(self, scope_id: str, limit_tokens: int) -> None:
         self._budgets[scope_id] = BudgetState(limit_tokens=limit_tokens)
@@ -28,7 +29,7 @@ class TokenBudgetManager:
             budget = self._budgets.get(scope_id)
             if not budget:
                 # Default fallback budget if not initialized
-                budget = BudgetState(limit_tokens=100000)
+                budget = BudgetState(limit_tokens=self._default_limit)
                 self._budgets[scope_id] = budget
 
             remaining = budget.limit_tokens - budget.consumed_tokens - budget.reserved_tokens

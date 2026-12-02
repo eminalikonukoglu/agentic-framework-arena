@@ -66,8 +66,14 @@ The control plane never imports framework code; framework code lives only under
 > **Honest status note:** `services/experiment_controller`, `services/tool_broker`
 > and `services/telemetry` exist as tested domain packages but are not yet wired
 > into the control plane — orchestration, evaluation and event persistence live in
-> `apps/api` today. `make contracts` currently validates the JSON Schemas only
-> (no code generation yet; see ADR-0013).
+> `apps/api` today. `make contracts` now GENERATES typed Python/TypeScript
+> contracts from the JSON Schemas (`scripts/generate_contracts.py`, drift-locked
+> by tests; see ADR-0013). The database archive (SQLAlchemy schema +
+> `ARENA_DATABASE_URL`/`DATABASE_URL`) mirrors terminal experiments to a
+> queryable store (SQLite tested end-to-end; PostgreSQL driver optional and not
+> required for local runs). Worker isolation for the main app remains planned in
+> [ADR-0004](docs/adr/0004-runtime-isolation-versioned-oci.md) — nothing today
+> claims OCI isolation that does not exist.
 
 ## Quick start (Windows)
 
@@ -111,6 +117,17 @@ put real values in your local `.env`, never in the repo):
   production during build, and the domain-expert review pass; falls back to
   built-in templates when unset.
 - `ARENA_STATE_FILE` — control-plane state file (default `./data/arena_state.json`).
+- `ARENA_SDK_EXECUTION` — `auto` (default): langgraph/google-adk candidates run
+  through the real SDK bridge when the pilot venv probe succeeds, otherwise the
+  run honestly falls back to the reference path (`sdk.fallback` event);
+  `off` disables the SDK path entirely.
+- `ARENA_RUN_TOKEN_BUDGET` — per-run token budget enforced by the live
+  TokenBudgetManager (default 100000, `0` disables; overruns fail loudly).
+- `ARENA_MODEL_PRICES` — optional JSON overriding the built-in price catalog
+  (costs are labeled `catalog_estimate`; mock usage keeps cost `null`).
+- `ARENA_LOG_FILE` — durable JSONL log sink (secrets redacted before write).
+- `ARENA_DATABASE_URL` (or `DATABASE_URL`) — optional experiment archive
+  (SQLite/PostgreSQL via SQLAlchemy). Off by default; `/readyz` reports it.
 
 ### Docker Compose alternative
 
@@ -121,7 +138,10 @@ docker compose --profile core up -d --build
 
 This starts PostgreSQL, the API, the web UI, and an OTel collector. Reference
 workers execute inside the API process. The sandbox network in Compose is
-reserved for the planned worker isolation in ADR-0004.
+reserved for the planned worker isolation in ADR-0004. With this stack the
+API's `DATABASE_URL` enables the experiment archive (terminal experiments +
+candidate metric summaries mirrored to PostgreSQL); locally without Compose the
+archive stays off unless you set `ARENA_DATABASE_URL` yourself.
 
 ## Model gateway: transports & token counting
 
