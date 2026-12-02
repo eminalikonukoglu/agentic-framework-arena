@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -795,34 +796,7 @@ class ArenaState:
             # F-feature: 5 slotlu yuvarlanan zamanlayıcı. İlk 5 aday birlikte
             # başlar; biten her aday slotunu anında kuyruktaki sonraki adaya
             # devreder (10 framework ≈ 2 dalga, ama kesin tur beklemesi yok).
-            concurrency = max(1, min(10, int(exp.get("concurrency") or 5)))
-            semaphore = asyncio.Semaphore(concurrency)
-
-            async def _slotted(cid: str) -> None:
-                async with semaphore:
-                    if cancel.is_set():
-                        return
-                    await self._run_candidate(exp, self.candidates[cid], fixture, cancel, pause)
-
-            def _on_candidate_error(cid: str, exc: BaseException) -> None:
-                # Tek adayın beklenmeyen hatası deneyi düşürmez; aday başarısız
-                # işaretlenir ve kayıt olaya yazılır (kalan adaylar çalışmayı sürdürür).
-                with self.lock:
-                    cand = self.candidates.get(cid)
-                    if cand is not None and cand["status"] in {"queued", "running"}:
-                        cand["status"] = "failed"
-                        cand["error"] = _mask_paths(f"{type(exc).__name__}: {exc}")
-                self.add_event(exp, cand["framework_id"] if cand else None, "run.scheduler_error", {
-                    "error": _mask_paths(f"{type(exc).__name__}: {exc}"),
-                })
-
-            results = await asyncio.gather(
-                *(_slotted(cid) for cid in list(exp["candidates"])),
-                return_exceptions=True,
-            )
-            for cid, outcome in zip(list(exp["candidates"]), results):
-                if isinstance(outcome, BaseException) and not isinstance(outcome, asyncio.CancelledError):
-                    _on_candidate_error(cid, outcome)
+            await self._dispatch_candidates(exp, fixture, cancel, pause)
             with self.lock:
                 runner.normalize_scores([self.candidates[c] for c in exp["candidates"]])
                 if cancel.is_set():
@@ -851,6 +825,227 @@ class ArenaState:
             # writes happen off the lock and off the loop thread.
             await self._afinalize_terminal_offload(exp)
             self.save()
+
+    async def _dispatch_candidates(
+        self,
+        exp: dict[str, Any],
+        fixture: dict[str, Any],
+        cancel: threading.Event,
+        pause: threading.Event,
+    ) -> None:
+        """F-feature + ADR-012: aday koşumlarını seçilen zamanlayıcıyla dağıtır.
+
+        Varsayılan (``semaphore``) davranış DEĞİŞMEZ; ``ARENA_EXPERIMENT_SCHEDULER``
+        =``queue`` aday koşumlarını gerçek JobQueue üzerinden dağıtır
+        (``ARENA_DATABASE_URL`` varsa kalıcı PostgreSQL kuyruğu, yoksa süreç-içi
+        InMemory kuyruk — geri dönüş ``run.queue_fallback`` olayıyla dürüstçe
+        raporlanır, sessiz değildir).
+        """
+        scheduler = (os.environ.get("ARENA_EXPERIMENT_SCHEDULER") or "semaphore").strip().lower()
+        if scheduler == "queue":
+            await self._orchestrate_via_queue(exp, fixture, cancel, pause)
+            return
+        # 5 slotlu yuvarlanan zamanlayıcı: ilk 5 aday birlikte başlar; biten her
+        # aday slotunu anında kuyruktaki sonraki adaya devreder (10 framework
+        # ≈ 2 dalga, ama kesin tur beklemesi yok).
+        concurrency = max(1, min(10, int(exp.get("concurrency") or 5)))
+        semaphore = asyncio.Semaphore(concurrency)
+
+        async def _slotted(cid: str) -> None:
+            async with semaphore:
+                if cancel.is_set():
+                    return
+                await self._run_candidate(exp, self.candidates[cid], fixture, cancel, pause)
+
+        results = await asyncio.gather(
+            *(_slotted(cid) for cid in list(exp["candidates"])),
+            return_exceptions=True,
+        )
+        for cid, outcome in zip(list(exp["candidates"]), results):
+            if isinstance(outcome, BaseException) and not isinstance(
+                outcome, asyncio.CancelledError
+            ):
+                self._on_candidate_error(exp, cid, outcome)
+
+    def _on_candidate_error(self, exp: dict[str, Any], cid: str, exc: BaseException) -> None:
+        """Tek adayın beklenmeyen hatası deneyi düşürmez; aday başarısız işaretlenir
+        ve kayıt olaya yazılır (kalan adaylar çalışmayı sürdürür)."""
+        with self.lock:
+            cand = self.candidates.get(cid)
+            if cand is not None and cand["status"] in {"queued", "running"}:
+                cand["status"] = "failed"
+                cand["error"] = _mask_paths(f"{type(exc).__name__}: {exc}")
+        self.add_event(exp, cand["framework_id"] if cand else None, "run.scheduler_error", {
+            "error": _mask_paths(f"{type(exc).__name__}: {exc}"),
+        })
+
+    def _make_experiment_queue(self, exp: dict[str, Any]) -> tuple[Any, int]:
+        """Kuyruk modu kurulumu: kalıcı PG kuyruğu ya da dürüst InMemory geri dönüşü.
+
+        ``(kuyruk, lease_saniyesi)`` döndürür; arka plan seçimi
+        ``run.scheduler_mode`` olayıyla raporlanır.
+        """
+        from arena_controller.domain.jobs import InMemoryJobQueue, postgres_queue_from_env
+
+        queue = postgres_queue_from_env()
+        backend = "postgres-persistent"
+        if queue is None:
+            env_url = os.environ.get("ARENA_DATABASE_URL", "") or os.environ.get("DATABASE_URL", "")
+            if env_url.strip():
+                # URL vardı ama kuyruk kurulamadı — sessiz geri dönüş DÜRÜST DEĞİL:
+                # nedeni run.queue_fallback olayıyla raporlanır.
+                self.add_event(exp, None, "run.queue_fallback", {
+                    "reason": (
+                        "ARENA_DATABASE_URL/DATABASE_URL veriliydi ancak kuyruk"
+                        " motoru kurulamadı; süreç-içi InMemory kuyrukla devam"
+                    ),
+                })
+            queue = InMemoryJobQueue()
+            backend = "in-memory"
+        self.add_event(
+            exp,
+            None,
+            "run.scheduler_mode",
+            {"backend": backend, "jobs": len(exp["candidates"])},
+        )
+        lease_seconds = max(30, int(os.environ.get("ARENA_QUEUE_LEASE_SECONDS", "60") or "60"))
+        return queue, lease_seconds
+
+    async def _orchestrate_via_queue(
+        self,
+        exp: dict[str, Any],
+        fixture: dict[str, Any],
+        cancel: threading.Event,
+        pause: threading.Event,
+    ) -> None:
+        """ADR-012 kapanışı: aday koşumlarını GERÇEK JobQueue üzerinden dağıtır.
+
+        Davranış sözleşmesi (semaphore yoluyla aynı anlambilim, kuyruk mekaniğiyle):
+        - ``ARENA_DATABASE_URL`` erişilebilirse kalıcı PostgreSQL kuyruğu
+          (``FOR UPDATE SKIP LOCKED``), değilse süreç-içi InMemory kuyruk —
+          seçim ``run.scheduler_mode`` olayıyla dürüstçe raporlanır.
+        - Her aday tek atımlık bir iştir (``max_attempts=1``): beklenmeyen hata
+          işi FAILED yapar, sessiz yeniden koşum OLMAZ (deneyci tekrarı
+          repetitions ile denetlenir).
+        - Worker'lar koşum sırasında lease heartbeat'ler (kiralanma süresi uzar;
+          uzun koşumda ikinci worker çalması engellenir).
+        - İptal: bekleyen işler ``cancel_queued`` ile CANCELLED edilir.
+        """
+        cids = list(exp["candidates"])
+        if not cids:
+            return
+        queue, lease_seconds = self._make_experiment_queue(exp)
+        for cid in cids:
+            await queue.enqueue(
+                "run_candidate",
+                exp["id"],
+                {"candidate_id": cid},
+                max_attempts=1,  # tek atımlık: beklenmeyen hatada sessiz retry YOK
+            )
+        heartbeat_every = max(5, lease_seconds // 3)
+        total = len(cids)
+        done = {"count": 0}  # tek olay döngüsünde artar; kilit gerektirmez
+        worker_count = max(1, min(10, int(exp.get("concurrency") or 5)))
+        workers = [
+            asyncio.create_task(
+                self._queue_worker_loop(
+                    exp,
+                    fixture,
+                    cancel,
+                    pause,
+                    queue,
+                    f"{exp['id'][:8]}-{uuid.uuid4().hex[:6]}-{idx}",
+                    lease_seconds,
+                    heartbeat_every,
+                    total,
+                    done,
+                )
+            )
+            for idx in range(worker_count)
+        ]
+        try:
+            await asyncio.gather(*workers, return_exceptions=True)
+        finally:
+            if cancel.is_set():
+                with contextlib.suppress(Exception):  # temizlik best-effort
+                    await queue.cancel_queued(exp["id"])
+
+    async def _queue_worker_loop(
+        self,
+        exp: dict[str, Any],
+        fixture: dict[str, Any],
+        cancel: threading.Event,
+        pause: threading.Event,
+        queue: Any,
+        worker_id: str,
+        lease_seconds: int,
+        heartbeat_every: int,
+        total: int,
+        done: dict[str, int],
+    ) -> None:
+        """Tek kuyruk worker'ı: iş kirala → koş → tamamla; iş bitince çık."""
+        while not cancel.is_set():
+            job = await queue.lease_next(worker_id, lease_seconds=lease_seconds)
+            if job is None:
+                if done["count"] >= total:
+                    return
+                await asyncio.sleep(0.05)
+                continue
+            cid = str((job.payload or {}).get("candidate_id", ""))
+            if done["count"] >= total:
+                # Tüm adaylar bitti ama bayat bir iş geri kazanıldı: tüket.
+                await queue.complete(job.id, worker_id)
+                return
+            cand = self.candidates.get(cid)
+            if cand is None or cand["status"] not in {"queued", "running"}:
+                # Bayat lease geri kazanıldı (nadiren): aday zaten terminal —
+                # sessizce tüketilir, ikinci koşum yapılmaz.
+                await queue.complete(job.id, worker_id)
+                done["count"] += 1
+                continue
+            await self._run_queued_candidate(
+                exp, fixture, cancel, pause, queue, job, worker_id, lease_seconds, heartbeat_every
+            )
+            done["count"] += 1
+
+    async def _run_queued_candidate(
+        self,
+        exp: dict[str, Any],
+        fixture: dict[str, Any],
+        cancel: threading.Event,
+        pause: threading.Event,
+        queue: Any,
+        job: Any,
+        worker_id: str,
+        lease_seconds: int,
+        heartbeat_every: int,
+    ) -> None:
+        """Kiralanmış kuyruk işini koşturur: heartbeat + fail/complete işaretlemesi."""
+        cid = str((job.payload or {}).get("candidate_id", ""))
+        hb = asyncio.create_task(
+            self._heartbeat_loop(queue, job.id, worker_id, lease_seconds, heartbeat_every)
+        )
+        try:
+            await self._run_candidate(exp, self.candidates[cid], fixture, cancel, pause)
+        except asyncio.CancelledError:
+            await queue.complete(job.id, worker_id)
+            raise
+        except BaseException as exc:  # noqa: BLE001 — kuyruk işaretlemesi önce
+            await queue.fail(job.id, worker_id, f"{type(exc).__name__}: {exc}")
+            self._on_candidate_error(exp, cid, exc)
+        else:
+            await queue.complete(job.id, worker_id)
+        finally:
+            hb.cancel()
+
+    @staticmethod
+    async def _heartbeat_loop(
+        queue: Any, job_id: str, worker_id: str, lease_seconds: int, heartbeat_every: int
+    ) -> None:
+        """Lease heartbeat'i: koşum sürerken kirayı periyodik uzatır."""
+        while True:
+            await asyncio.sleep(heartbeat_every)
+            await queue.heartbeat(job_id, worker_id, extend_seconds=lease_seconds)
 
     def _data_dir(self) -> Path:
         return self.state_file.parent if self.state_file else Path("data")

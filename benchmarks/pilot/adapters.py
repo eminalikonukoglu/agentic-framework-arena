@@ -81,10 +81,42 @@ def run_adapter(framework: str, steps: dict[str, Step]) -> dict[str, Any]:
     raise ValueError(framework)
 
 
-def sdk_versions() -> dict[str, str]:
-    return {framework: version(package) for framework, package in PACKAGES.items()}
+def _installed_version(package: str) -> str | None:
+    """Kurulu paket sürümü; kurulu değilse None (sürüm uydurma yok)."""
+    try:
+        return version(package)
+    except Exception:  # noqa: BLE001 — kurulu değil: dürüst atlama
+        return None
 
 
-def preload_sdks() -> None:
-    for module in ("langgraph.graph", "google.adk.agents", "google.adk.runners"):
+def sdk_versions(framework: str | None = None) -> dict[str, str]:
+    """İstenen framework'ün (None = ikisinin) kurulmuş sürümünü raporlar.
+
+    İzole imajda yalnız BİR SDK kurulu olabilir — eksik paket bilinçli olarak
+    atlanır (örüntü: sürüm uydurma yok, kurulu olmayan raporlanmaz).
+    """
+    wanted = PACKAGES if framework is None else {framework: PACKAGES[framework]}
+    result: dict[str, str] = {}
+    for name, package in wanted.items():
+        found = _installed_version(package)
+        if found is not None:
+            result[name] = found
+    return result
+
+
+def preload_sdks(framework: str | None = None) -> None:
+    """SDK modüllerini ısıtır; framework verilirse YALNIZ onu yükler.
+
+    Izole konteynerde tek SDK vardır — istenmeyen SDK'nın import'u
+    ModuleNotFoundError ile koşumu düşürmesin diye framework filtresi gerekli.
+    """
+    modules_by_framework = {
+        "langgraph": ("langgraph.graph",),
+        "google-adk": ("google.adk.agents", "google.adk.runners"),
+    }
+    if framework is None:
+        modules = [m for mods in modules_by_framework.values() for m in mods]
+    else:
+        modules = list(modules_by_framework[framework])
+    for module in modules:
         import_module(module)

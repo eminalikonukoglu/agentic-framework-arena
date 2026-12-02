@@ -43,6 +43,7 @@ class JobQueue(Protocol):
         payload: dict[str, Any],
         idempotency_key: str | None = None,
         priority: int = 100,
+        max_attempts: int = 3,
     ) -> JobRecord:
         ...
 
@@ -56,6 +57,10 @@ class JobQueue(Protocol):
         ...
 
     async def fail(self, job_id: str, worker_id: str, error_message: str) -> bool:
+        ...
+
+    async def cancel_queued(self, scope_id: str) -> int:
+        """Best-effort iptal: scope'taki hâlâ QUEUED işleri CANCELLED yapar."""
         ...
 
 
@@ -73,6 +78,7 @@ class InMemoryJobQueue:
         payload: dict[str, Any],
         idempotency_key: str | None = None,
         priority: int = 100,
+        max_attempts: int = 3,
     ) -> JobRecord:
         if idempotency_key and idempotency_key in self._idempotency_index:
             existing_id = self._idempotency_index[idempotency_key]
@@ -85,6 +91,7 @@ class InMemoryJobQueue:
             scope_id=scope_id,
             payload=payload,
             priority=priority,
+            max_attempts=max_attempts,
             idempotency_key=idempotency_key,
         )
         self._jobs[job_id] = record
@@ -146,6 +153,19 @@ class InMemoryJobQueue:
         job.lease_expires_at = None
         job.updated_at = datetime.now(timezone.utc)
         return True
+
+    async def cancel_queued(self, scope_id: str) -> int:
+        """Best-effort iptal: scope'taki hâlâ QUEUED işler CANCELLED olur."""
+        cancelled = 0
+        now = datetime.now(timezone.utc)
+        for job in self._jobs.values():
+            if job.scope_id == scope_id and job.state == JobState.QUEUED:
+                job.state = JobState.CANCELLED
+                job.lease_owner = None
+                job.lease_expires_at = None
+                job.updated_at = now
+                cancelled += 1
+        return cancelled
 
 
 class SqlalchemyJobQueue:
@@ -214,6 +234,7 @@ class SqlalchemyJobQueue:
         payload: dict[str, Any],
         idempotency_key: str | None,
         priority: int,
+        max_attempts: int,
     ) -> JobRecord:
         from sqlalchemy import select
 
@@ -235,7 +256,7 @@ class SqlalchemyJobQueue:
                     state=JobState.QUEUED.value,
                     priority=priority,
                     attempts=0,
-                    max_attempts=3,
+                    max_attempts=max_attempts,
                     idempotency_key=idempotency_key,
                     last_error=None,
                     created_at=now,
@@ -248,6 +269,7 @@ class SqlalchemyJobQueue:
             scope_id=scope_id,
             payload=payload,
             priority=priority,
+            max_attempts=max_attempts,
             idempotency_key=idempotency_key,
             created_at=now,
             updated_at=now,
@@ -398,11 +420,12 @@ class SqlalchemyJobQueue:
         payload: dict[str, Any],
         idempotency_key: str | None = None,
         priority: int = 100,
+        max_attempts: int = 3,
     ) -> JobRecord:
         import asyncio
 
         return await asyncio.to_thread(
-            self._enqueue_sync, job_type, scope_id, payload, idempotency_key, priority
+            self._enqueue_sync, job_type, scope_id, payload, idempotency_key, priority, max_attempts
         )
 
     async def lease_next(
@@ -427,6 +450,32 @@ class SqlalchemyJobQueue:
         import asyncio
 
         return await asyncio.to_thread(self._fail_sync, job_id, worker_id, error_message)
+
+    async def cancel_queued(self, scope_id: str) -> int:
+        """Best-effort iptal: scope'taki hâlâ QUEUED işler CANCELLED olur."""
+        import asyncio
+
+        return await asyncio.to_thread(self._cancel_queued_sync, scope_id)
+
+    def _cancel_queued_sync(self, scope_id: str) -> int:
+        from sqlalchemy import update
+
+        now = datetime.now(timezone.utc)
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                update(self._table)
+                .where(
+                    (self._table.c.scope_id == scope_id)
+                    & (self._table.c.state == JobState.QUEUED.value)
+                )
+                .values(
+                    state=JobState.CANCELLED.value,
+                    lease_owner=None,
+                    lease_expires_at=None,
+                    updated_at=now,
+                )
+            )
+            return result.rowcount
 
 
 def _portable_json() -> Any:

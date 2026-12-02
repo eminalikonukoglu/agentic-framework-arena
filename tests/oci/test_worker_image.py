@@ -1,0 +1,137 @@
+"""ADR-0004 prototip: worker'ın izole OCI imajında gerçek koşumu.
+
+Dürüst önkoşullar:
+- ``docker version`` çalışmıyorsa SKIP (Docker yok).
+- ``arena-worker-langgraph:local`` imajı yoksa SKIP — imajı
+  ``scripts/build_worker_image.ps1`` (veya doğrudan docker build) üretir;
+  test sahte bir konteynerle geçmez.
+
+Kanıtlanan iddialar (her koşuda doğrulanır):
+1. Konteyner ``--network none`` + ``--read-only`` + non-root (65534) +
+   ``--cap-drop ALL`` ile koşar — izolasyon bayrakları komutun kendisinde.
+2. Worker protokolü uçtan uca çalışır: stdin görev → JSONL olaylar +
+   ``sdk_run_summary`` (sdk_versions içinde pinli langgraph).
+3. Ağ kapalıyken model çağrıları dürüstçe mock kaynağıyla işaretlenir.
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+IMAGE = "arena-worker-langgraph:local"
+
+_TASK = {
+    "run_id": "oci_smoke_1",
+    "candidate_id": "cand_oci",
+    "experiment_id": "exp_oci",
+    "documents": [
+        {
+            "id": "doc_1",
+            "text": "Teslim 15 Ocak; bütçe 50.000 TL. Rapor teslimden önce onaylanmalı.",
+        }
+    ],
+}
+
+
+def _docker_exe() -> str | None:
+    """Docker çalıştırılabilirinin tam yolu (S607: kısmi yol ile süreç başlatma yok)."""
+    return shutil.which("docker")
+
+
+def _docker_available() -> bool:
+    docker = _docker_exe()
+    if docker is None:
+        return False
+    try:
+        result = subprocess.run(  # noqa: S603 — argv test tarafından sabitlenir
+            [docker, "version", "--format", "{{.Server.Version}}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+def _image_present() -> bool:
+    docker = _docker_exe()
+    if docker is None:
+        return False
+    try:
+        result = subprocess.run(  # noqa: S603 — argv test tarafından sabitlenir
+            [docker, "image", "inspect", IMAGE, "--format", "{{.Id}}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
+
+
+pytestmark = [
+    pytest.mark.skipif(not _docker_available(), reason="Docker erişilemedi"),
+    pytest.mark.skipif(
+        _docker_available() and not _image_present(),
+        reason=f"{IMAGE} imajı yok — scripts/build_worker_image.ps1 ile üretin",
+    ),
+]
+
+
+def test_worker_runs_isolated_in_oci_image(tmp_path) -> None:
+    docker = _docker_exe()
+    assert docker is not None  # skipif zaten güvence verdi; tip daraltma için
+    cmd = [
+        docker, "run", "--rm", "-i",
+        "--network", "none",            # ADR-0004: sandbox ağ
+        "--read-only",                  # salt-okunur kök dosya sistemi
+        # noqa aşağıdaki için: docker tmpfs bayrağı, dosya işlemi değil —
+        # konteynerin TEK yazılabilir alanı 16MB tmpfs'tir (izolasyon).
+        "--tmpfs", "/tmp:size=16m",     # noqa: S108
+        "--user", "65534:65534",        # non-root
+        "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges",
+        "--env", "ARENA_USAGE_LEDGER=",  # konteyner içinde kalıcı ledger YOK
+        "--env", "ARENA_PROVIDER_API_KEY=",
+        IMAGE,
+    ]
+    proc = subprocess.run(  # noqa: S603 — argv test tarafından sabitlenir
+        cmd,
+        input=json.dumps(_TASK),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=300,
+    )
+    assert proc.returncode == 0, f"konteyner koşumu başarısız: {proc.stderr[-800:]}"
+
+    events: list[dict] = []
+    summary: dict | None = None
+    for line in (proc.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        record = json.loads(line)
+        if record.get("type") == "sdk_run_summary":
+            summary = record
+        else:
+            events.append(record)
+
+    assert summary is not None, "sdk_run_summary satırı eksik"
+    assert "langgraph" in (summary.get("sdk_versions") or {}), summary.get("sdk_versions")
+    output = summary.get("output") or {}
+    assert output.get("status") == "completed", output
+    # İzolasyon + anahtarsız koşum = dürüst mock kaynağı.
+    for usage in summary.get("usage_records", []):
+        assert usage.get("usage_source") in {"mock", "none"}, usage
+    # Olay akışı worker-sdk standartlarını izler (event_id + phase).
+    assert events, "JSONL olay akışı boş"
+    first = events[0]
+    assert first.get("event_id") and first.get("phase"), first

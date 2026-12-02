@@ -1,17 +1,22 @@
 # ADR 0004: Runtime isolation and versioned OCI manifests
 
 ## Status
-Accepted, not yet implemented (updated 2026-12-02). Honest current state: the
-main app runs worker code in-process (reference workers and agent-produced
-worker code executed by the API process; `simulation` field on each manifest
-labels what runs). The pilot's langgraph/google-adk runs execute in a
-dedicated subprocess bridge (`benchmarks/pilot/.venv`) — real SDK
-orchestration, but a separate venv, not an OCI sandbox. No container image,
-digest pin, read-only rootfs, or sandbox network from this ADR exists yet;
-`manifest.yaml` `image_digest`/`lockfile_sha256` fields stay honestly empty
-until real images are built and pushed. Building and verifying OCI images is
-future work that requires a container build environment; until then nothing
-in the product may claim "isolation".
+Accepted — first REAL prototype landed (updated 2026-12-02). The langgraph
+worker now runs in a dedicated OCI image (`docker/worker-langgraph.Dockerfile`,
+built by `scripts/build_worker_image.ps1`) with the pinned real SDK
+(langgraph==1.0.5). The isolation test
+(`tests/oci/test_worker_image.py`, honest-skip without Docker/image) executes
+the worker with `--network none`, a read-only root filesystem, non-root user
+(65534), `--cap-drop ALL` and `no-new-privileges`, feeding the task via stdin
+and verifying the JSONL event stream + `sdk_run_summary` (real `sdk_versions`,
+honest `usage_source: mock` while offline). Bridge improvements enabling this:
+`preload_sdks`/`sdk_versions` are framework-filtered, so a single-SDK image
+never imports the missing SDK and never fabricates its version.
+Honest remaining gap: this is a prototype for ONE framework — the remaining
+nine runtimes, versioned image builds with digest push to a registry, SBOM
+scanning, and the main app actually scheduling workers into containers are
+future work; `manifest.yaml` `image_digest` stays empty until a real image is
+pushed, and nothing claims full isolation today.
 
 ## Context
 Different Python packages (e.g. LangGraph and CrewAI) have dependency conflicts, and the executed candidate code must be prevented from harming the system.
@@ -28,17 +33,21 @@ Each framework is packaged as a separate OCI (Docker) container image. Images ar
 ## Türkçe
 
 ## Durum
-Accepted — henüz uygulanmadı (2026-12-02 güncellemesi). Dürüst mevcut durum:
-ana uygulama worker kodunu süreç-içinde çalıştırır (referans worker'lar ve
-ajanla üretilmiş worker kodu; her manifest'teki `simulation` alanı neyin
-koştuğunu etiketler). Pilotın langgraph/google-adk koşumları özel bir
-alt-süreç köprüsünde (`benchmarks/pilot/.venv`) yürür — gerçek SDK
-orkestrasyonudur ama ayrı venv'tir, OCI sandbox değildir. Bu ADR'deki
-container imajı, digest pini, salt-okunur rootfs veya sandbox ağı bugün
-yoktur; gerçek imajlar üretilip push edilene dek `manifest.yaml`
-`image_digest`/`lockfile_sha256` alanları dürüstçe boş kalır. İmaj üretimi ve
-doğrulaması container build ortamı gerektiren gelecek iştir; o güne dek
-üründe "izolasyon" iddiası bulunamaz.
+Accepted — İLK GERÇEK prototip tamamlandı (2026-12-02 güncellemesi). langgraph
+worker'ı artık özel bir OCI imajında koşuyor (`docker/worker-langgraph.Dockerfile`,
+`scripts/build_worker_image.ps1` ile üretilir; pinli gerçek SDK langgraph==1.0.5).
+İzolasyon testi (`tests/oci/test_worker_image.py` — Docker/imaj yoksa dürüstçe
+skip) worker'ı `--network none`, salt-okunur kök dosya sistemi, non-root
+kullanıcı (65534), `--cap-drop ALL` ve `no-new-privileges` ile koşturur; stdin
+görevini JSONL olay akışı + `sdk_run_summary`'ye (gerçek `sdk_versions`,
+çevrimdışıyken dürüst `usage_source: mock`) doğrular. Bunu mümkün kılan köprü
+düzenlemesi: `preload_sdks`/`sdk_versions` artık framework'e göre filtrelenir —
+tek SDK'lı imaj eksik SDK'yı import etmez, sürümünü de uydurmaz.
+Dürüst kalan boşluk: bu TEK framework için prototiptir — kalan 9 runtime,
+digest push'lu sürümlü imaj üretimi, SBOM taraması ve ana uygulamanın worker'ları
+gerçekten konteynere planlaması gelecek iştir; imaj bir kayıt defterine
+push edilene dek `manifest.yaml` `image_digest` boş kalır ve bugün tam
+izolasyon iddiası yoktur.
 
 ## Bağlam
 Farklı Python paketleri (örn. LangGraph ve CrewAI) bağımlılık çakışması yaşar ve çalıştırılan aday kodlarının sisteme zarar vermemesi gerekir.

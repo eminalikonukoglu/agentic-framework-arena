@@ -156,7 +156,9 @@ def main() -> int:
     documents = [dict(doc) for doc in task.get("documents") or _EMBEDDED_DOCUMENTS]
 
     started = time.perf_counter()
-    preload_sdks()
+    # Yalnız İSTENEN framework ısıtılır: izole imajda diğer SDK kurulu olmayabilir
+    # ve import süresi framework'e dürüst şekilde ölçülür (her ikisinin toplamı değil).
+    preload_sdks(args.framework)
     sdk_import_ms = round((time.perf_counter() - started) * 1000, 3)
 
     output: Any = None
@@ -174,7 +176,9 @@ def main() -> int:
         "type": "sdk_run_summary",
         "output": output,
         "error": error,
-        "sdk_versions": sdk_versions(),
+        # Yalnız İSTENEN framework'ün sürümü raporlanır (kurulu olmayan SDK
+        # uydurulmaz — izole imajda tek SDK vardır).
+        "sdk_versions": sdk_versions(args.framework),
         "sdk_import_ms": sdk_import_ms,
         "model_id": gateway.model_id,
         "usage_records": gateway.ledger.export_records(spec.run_id),

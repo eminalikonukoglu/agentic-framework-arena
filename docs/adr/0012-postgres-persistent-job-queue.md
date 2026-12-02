@@ -1,22 +1,31 @@
 # ADR 0012: Postgres-based persistent job queue (SKIP LOCKED)
 
 ## Status
-Accepted — queue implemented and tested against real PostgreSQL (updated
-2026-12-02). `SqlalchemyJobQueue` (same module as the in-memory queue) provides
-the atomic `FOR UPDATE SKIP LOCKED` lease, heartbeats, idempotent enqueue,
-retry-until-max-attempts with persisted `last_error`, and priority ordering;
-six integration tests run against a real PostgreSQL 17 server
-(`services/experiment_controller/tests/unit/test_postgres_queue.py` — they
-honestly SKIP when no server is reachable, including the concurrent-workers
+Accepted — queue implemented, tested against real PostgreSQL AND wired into the
+experiment orchestrator (updated 2026-12-02). `SqlalchemyJobQueue` (same module
+as the in-memory queue) provides the atomic `FOR UPDATE SKIP LOCKED` lease,
+heartbeats, idempotent enqueue, retry-until-max-attempts with persisted
+`last_error`, priority ordering and `cancel_queued`; tests run against a real
+PostgreSQL 17 server (`services/experiment_controller/tests/unit/test_postgres_queue.py`
+— honest SKIP when no server is reachable, including the concurrent-workers
 test proving two workers never lease one job). The queue shares the `jobs`
-table schema with `apps/api/db/models.py::JobModel` (whichever side creates it,
-the other reuses it — checkfirst) and is importable dependency-free
-(`sqlalchemy` is an optional extra: `arena-controller[postgres]`; driver is
-psycopg or pg8000). Honest remaining gap: the control plane still orchestrates
-experiments with asyncio tasks — WIRING the orchestration onto this queue is
-the next step; shipping the queue without that wiring is not yet claimed as
-"done". The optional experiment archive (`apps/api/db/archive.py`) is the first
-live consumer of the database layer.
+table schema with `apps/api/db/models.py::JobModel` (checkfirst — whichever
+side creates it, the other reuses it). Driver is psycopg or pg8000;
+`sqlalchemy` is an optional extra (`arena-controller[postgres]`) so the
+in-memory path stays dependency-free.
+
+**Orchestrator wiring (new):** with `ARENA_EXPERIMENT_SCHEDULER=queue` the
+experiment orchestrator dispatches candidate runs through this queue — the
+persistent PostgreSQL queue when `ARENA_DATABASE_URL` reaches a server, the
+in-memory queue otherwise; the choice is reported honestly via the
+`run.scheduler_mode` event (`tests/api/test_queue_scheduler.py` runs BOTH
+backends end-to-end: queue jobs land as persistent `completed` rows in the
+`jobs` table). Workers heartbeat their lease during runs (no steal on long
+runs); cancel marks pending jobs CANCELLED. **The default `semaphore`
+scheduler is unchanged** — queue mode is opt-in; switching the default is a
+separate decision. The optional experiment archive
+(`apps/api/db/archive.py`) was the first live consumer of the database layer;
+queue mode is the second.
 
 ## Context
 A queueing mechanism is needed for asynchronous execution of jobs, for scaling, and for avoiding job loss during outages. An extra queueing service (Redis, RabbitMQ) increases the operational burden.
@@ -33,21 +42,27 @@ The job queue is built on a PostgreSQL table with an atomic lease mechanism base
 ## Türkçe
 
 ## Durum
-Accepted — kuyruk uygulandı ve GERÇEK PostgreSQL'e karşı test edildi (2026-12-02
-güncellemesi). `SqlalchemyJobQueue` (InMemory ile aynı modül) atomik
-`FOR UPDATE SKIP LOCKED` lease, heartbeat, idempotent enqueue,
-max-attempts'a kadar retry (+ kalıcı `last_error`) ve priority sıralaması
-sağlar; altı entegrasyon testi gerçek PostgreSQL 17 sunucusuna karşı koşar
+Accepted — kuyruk uygulandı, GERÇEK PostgreSQL'e karşı test edildi VE orkestratöre
+bağlandı (2026-12-02 güncellemesi). `SqlalchemyJobQueue` (InMemory ile aynı modül)
+atomik `FOR UPDATE SKIP LOCKED` lease, heartbeat, idempotent enqueue,
+max-attempts'a kadar retry (+ kalıcı `last_error`), priority sıralaması ve
+`cancel_queued` sağlar; testler gerçek PostgreSQL 17'ye karşı koşar
 (`services/experiment_controller/tests/unit/test_postgres_queue.py` — sunucu
-erişilemezse dürüstçe SKIP olur; iki worker'ın aynı işi kiralamadığını kanıtlayan
-eşzamanlılık testi dahil). Kuyruk, `apps/api/db/models.py::JobModel` ile aynı
-`jobs` tablo şemasını paylaşır (tabloyu hangi taraf yaratırsa öteki kullanır —
-checkfirst) ve bağımlılıksız import edilir (`sqlalchemy` opsiyonel extra:
-`arena-controller[postgres]`; sürücü psycopg veya pg8000). Dürüst kalan boşluk:
-kontrol düzlemi deneyleri hâlâ asyncio görevleriyle yönetiyor — orkestrasyonu
-bu kuyruğa BAĞLAMAK sonraki adımdır; kuyruğun kendisi bu bağlama rağmen "bitti"
-ilan edilmez. İsteğe bağlı deney arşivi (`apps/api/db/archive.py`) veritabanı
-katmanının ilk canlı tüketicisidir.
+erişilemezse dürüstçe SKIP). Tablo şeması `apps/api::JobModel` ile paylaşımlıdır
+(checkfirst; hangi taraf yaratırsa öteki kullanır). Sürücü psycopg/pg8000;
+`sqlalchemy` opsiyonel extra'dır (`arena-controller[postgres]`) — InMemory yolu
+sıfır bağımlılık ister.
+
+**Orkestratör bağlantısı (yeni):** `ARENA_EXPERIMENT_SCHEDULER=queue` verildiğinde
+deney orkestratörü aday koşumlarını bu kuyruk üzerinden dağıtır — kalıcı
+PostgreSQL varsa o, yoksa InMemory; seçim `run.scheduler_mode` olayıyla dürüstçe
+raporlanır (`tests/api/test_queue_scheduler.py` iki arka planı da uçtan uca
+koşar: kuyruk işleri `jobs` tablosunda kalıcı `completed` satırlar olarak biter).
+Koşum sırasında worker lease heartbeat'ler (uzun koşumda çalma yok); iptal
+bekleyen işleri CANCELLED eder. **Varsayılan `semaphore` davranışı değişmez** —
+kuyruk modu opt-in'dir; tam varsayılan geçiş ayrı bir karardır.
+İsteğe bağlı deney arşivi (`apps/api/db/archive.py`) veritabanı katmanının ilk
+canlı tüketicisiydi; kuyruk modu ikincisidir.
 
 ## Bağlam
 Görevlerin asenkron yürütülmesi, ölçeklenmesi ve kesintilerde iş kaybı yaşanmaması için bir kuyruk mekanizması gerekir. Ekstra bir kuyruk servisi (Redis, RabbitMQ) operasyonel yükü artırır.
