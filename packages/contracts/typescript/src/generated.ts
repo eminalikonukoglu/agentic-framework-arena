@@ -60,7 +60,7 @@ export interface FrameworkManifest {
   capabilities: Record<string, "verified" | "declared" | "pending_provider_probe" | "unsupported" | "unknown">;
   simulation?: "reference-worker" | "sdk-integration";
   implementation?: "embedded-sim" | "native-worker";
-  security?: FrameworkmanifestSecurity;
+  security?: FrameworkManifestSecurity;
   status: "not_installed" | "pulling" | "ready_cold" | "ready_warm" | "busy" | "degraded" | "update_available" | "blocked";
 }
 
@@ -71,7 +71,7 @@ export interface ModelRequest {
   run_id?: string | null;
   candidate_id?: string | null;
   model: string;
-  messages: readonly ModelrequestMessages[];
+  messages: readonly ModelRequestMessages[];
   temperature?: number;
   max_tokens?: number;
   tools?: readonly Record<string, unknown>[];
@@ -100,14 +100,14 @@ export interface TaskSpec {
   project_id: string;
   revision: number;
   input_mode: "natural_language" | "visual_flow" | "code_import";
-  task: TaskspecTask;
-  model: TaskspecModel;
+  task: TaskSpecTask;
+  model: TaskSpecModel;
   frameworks: readonly string[];
   comparison_mode?: "native";
-  inputs: TaskspecInputs;
-  criteria: readonly TaskspecCriteria[];
-  experiment?: TaskspecExperiment;
-  ranking?: TaskspecRanking;
+  inputs: TaskSpecInputs;
+  criteria: readonly TaskSpecCriteria[];
+  experiment?: TaskSpecExperiment;
+  ranking?: TaskSpecRanking;
 }
 
 // --- tool-contract.json ---
@@ -135,36 +135,36 @@ export interface UsageRecord {
 }
 
 // --- nested object types ---
-export interface FrameworkmanifestSecurity {
+export interface FrameworkManifestSecurity {
   sbom_ref?: string;
   scan_status?: "passed" | "failed" | "warning" | "not_scanned";
 }
-export interface ModelrequestMessages {
+export interface ModelRequestMessages {
   role?: "system" | "user" | "assistant" | "tool";
   content?: string;
   tool_call_id?: string;
   name?: string;
 }
-export interface TaskspecTask {
+export interface TaskSpecTask {
   objective?: string;
   output_schema_ref?: string | null;
   language?: string;
   required_steps?: readonly string[];
   free_design?: readonly string[];
 }
-export interface TaskspecModel {
+export interface TaskSpecModel {
   connection_ref?: string;
   model_id?: string;
   temperature?: number;
   max_output_tokens?: number;
   fallback?: "disabled";
 }
-export interface TaskspecInputs {
+export interface TaskSpecInputs {
   dataset_ref?: string;
   tools_allowlist?: readonly string[];
   internet?: boolean;
 }
-export interface TaskspecCriteria {
+export interface TaskSpecCriteria {
   id?: string;
   policy?: "required" | "preferred" | "free" | "not_applicable";
   evaluator?: string;
@@ -172,31 +172,31 @@ export interface TaskspecCriteria {
   max_seconds?: number | null;
   direction?: "minimize" | "maximize";
 }
-export interface TaskspecexperimentBuildBudgetPerFramework {
+export interface TaskSpecExperimentBuildBudgetPerFramework {
   max_attempts?: number;
   max_tokens?: number;
   max_seconds?: number;
 }
-export interface TaskspecexperimentRuntimeBudgetPerRun {
+export interface TaskSpecExperimentRuntimeBudgetPerRun {
   max_calls?: number;
   max_tokens?: number;
   watchdog_seconds?: number;
 }
-export interface TaskspecExperiment {
+export interface TaskSpecExperiment {
   repetitions?: number;
   execution_order?: string;
   independent_sessions?: boolean;
-  build_budget_per_framework?: TaskspecexperimentBuildBudgetPerFramework;
-  runtime_budget_per_run?: TaskspecexperimentRuntimeBudgetPerRun;
+  build_budget_per_framework?: TaskSpecExperimentBuildBudgetPerFramework;
+  runtime_budget_per_run?: TaskSpecExperimentRuntimeBudgetPerRun;
   seed_policy?: string;
 }
-export interface TaskspecrankingWeights {
+export interface TaskSpecRankingWeights {
   quality?: number;
   speed?: number;
   token?: number;
   reliability?: number;
 }
-export interface TaskspecRanking {
-  weights?: TaskspecrankingWeights;
+export interface TaskSpecRanking {
+  weights?: TaskSpecRankingWeights;
   min_quality?: number;
 }

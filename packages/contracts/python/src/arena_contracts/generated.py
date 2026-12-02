@@ -61,7 +61,7 @@ class FrameworkManifest(TypedDict):
     capabilities: dict[str, Literal["verified", "declared", "pending_provider_probe", "unsupported", "unknown"]]
     simulation: NotRequired[Literal["reference-worker", "sdk-integration"]]
     implementation: NotRequired[Literal["embedded-sim", "native-worker"]]
-    security: NotRequired[FrameworkmanifestSecurity2]
+    security: NotRequired[FrameworkManifestSecurity]
     status: Literal["not_installed", "pulling", "ready_cold", "ready_warm", "busy", "degraded", "update_available", "blocked"]
 
 # --- model-request.json ---
@@ -71,7 +71,7 @@ class ModelRequest(TypedDict):
     run_id: NotRequired[str | None]
     candidate_id: NotRequired[str | None]
     model: str
-    messages: list[ModelrequestMessages2]
+    messages: list[ModelRequestMessages]
     temperature: NotRequired[float]
     max_tokens: NotRequired[int]
     tools: NotRequired[list[dict[str, object]]]
@@ -98,14 +98,14 @@ class TaskSpec(TypedDict):
     project_id: str
     revision: int
     input_mode: Literal["natural_language", "visual_flow", "code_import"]
-    task: TaskspecTask2
-    model: TaskspecModel2
+    task: TaskSpecTask
+    model: TaskSpecModel
     frameworks: list[str]
     comparison_mode: NotRequired[Literal["native"]]
-    inputs: TaskspecInputs2
-    criteria: list[TaskspecCriteria2]
-    experiment: NotRequired[TaskspecExperiment2]
-    ranking: NotRequired[TaskspecRanking2]
+    inputs: TaskSpecInputs
+    criteria: list[TaskSpecCriteria]
+    experiment: NotRequired[TaskSpecExperiment]
+    ranking: NotRequired[TaskSpecRanking]
 
 # --- tool-contract.json ---
 class ToolContract(TypedDict):
@@ -130,57 +130,57 @@ class UsageRecord(TypedDict):
     usage_source: Literal["measured", "provider_reported", "derived", "estimated", "unsupported", "unknown", "mock"]
 
 # --- nested object types ---
-class FrameworkmanifestSecurity2(TypedDict):
+class FrameworkManifestSecurity(TypedDict):
     sbom_ref: NotRequired[str]
     scan_status: NotRequired[Literal["passed", "failed", "warning", "not_scanned"]]
-class ModelrequestMessages2(TypedDict):
+class ModelRequestMessages(TypedDict):
     role: NotRequired[Literal["system", "user", "assistant", "tool"]]
     content: NotRequired[str]
     tool_call_id: NotRequired[str]
     name: NotRequired[str]
-class TaskspecTask2(TypedDict):
+class TaskSpecTask(TypedDict):
     objective: NotRequired[str]
     output_schema_ref: NotRequired[str | None]
     language: NotRequired[str]
     required_steps: NotRequired[list[str]]
     free_design: NotRequired[list[str]]
-class TaskspecModel2(TypedDict):
+class TaskSpecModel(TypedDict):
     connection_ref: NotRequired[str]
     model_id: NotRequired[str]
     temperature: NotRequired[float]
     max_output_tokens: NotRequired[int]
     fallback: NotRequired[Literal["disabled"]]
-class TaskspecInputs2(TypedDict):
+class TaskSpecInputs(TypedDict):
     dataset_ref: NotRequired[str]
     tools_allowlist: NotRequired[list[str]]
     internet: NotRequired[bool]
-class TaskspecCriteria2(TypedDict):
+class TaskSpecCriteria(TypedDict):
     id: NotRequired[str]
     policy: NotRequired[Literal["required", "preferred", "free", "not_applicable"]]
     evaluator: NotRequired[str]
     threshold: NotRequired[float | bool | str | None]
     max_seconds: NotRequired[float | None]
     direction: NotRequired[Literal["minimize", "maximize"]]
-class Taskspecexperiment2BuildBudgetPerFramework(TypedDict):
+class TaskSpecExperimentBuildBudgetPerFramework(TypedDict):
     max_attempts: NotRequired[int]
     max_tokens: NotRequired[int]
     max_seconds: NotRequired[int]
-class Taskspecexperiment2RuntimeBudgetPerRun(TypedDict):
+class TaskSpecExperimentRuntimeBudgetPerRun(TypedDict):
     max_calls: NotRequired[int]
     max_tokens: NotRequired[int]
     watchdog_seconds: NotRequired[int]
-class TaskspecExperiment2(TypedDict):
+class TaskSpecExperiment(TypedDict):
     repetitions: NotRequired[int]
     execution_order: NotRequired[str]
     independent_sessions: NotRequired[bool]
-    build_budget_per_framework: NotRequired[Taskspecexperiment2BuildBudgetPerFramework]
-    runtime_budget_per_run: NotRequired[Taskspecexperiment2RuntimeBudgetPerRun]
+    build_budget_per_framework: NotRequired[TaskSpecExperimentBuildBudgetPerFramework]
+    runtime_budget_per_run: NotRequired[TaskSpecExperimentRuntimeBudgetPerRun]
     seed_policy: NotRequired[str]
-class Taskspecranking2Weights(TypedDict):
+class TaskSpecRankingWeights(TypedDict):
     quality: NotRequired[float]
     speed: NotRequired[float]
     token: NotRequired[float]
     reliability: NotRequired[float]
-class TaskspecRanking2(TypedDict):
-    weights: NotRequired[Taskspecranking2Weights]
+class TaskSpecRanking(TypedDict):
+    weights: NotRequired[TaskSpecRankingWeights]
     min_quality: NotRequired[float]
