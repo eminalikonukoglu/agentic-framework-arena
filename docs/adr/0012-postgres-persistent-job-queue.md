@@ -1,17 +1,22 @@
 # ADR 0012: Postgres-based persistent job queue (SKIP LOCKED)
 
 ## Status
-Accepted, partial implementation (updated 2026-12-02). Honest current state:
-the tested implementation is the in-process `InMemoryJobQueue`
-(`services/experiment_controller`) with the full lease/heartbeat/idempotency
-semantics; the control plane still orchestrates experiments with asyncio
-tasks. The PostgreSQL table design below is the plan; the SQLAlchemy schema
-already carries a matching `jobs` table (portable JSON column), and a
-Postgres-backed `JobQueue` implementation using `FOR UPDATE SKIP LOCKED` is
-future work that requires a reachable PostgreSQL instance to be honestly
-tested (a queue never exercised against a real server must not be labeled
-"persistent"). The optional experiment archive (`apps/api/db/archive.py`) is
-the first live consumer of that database layer.
+Accepted — queue implemented and tested against real PostgreSQL (updated
+2026-12-02). `SqlalchemyJobQueue` (same module as the in-memory queue) provides
+the atomic `FOR UPDATE SKIP LOCKED` lease, heartbeats, idempotent enqueue,
+retry-until-max-attempts with persisted `last_error`, and priority ordering;
+six integration tests run against a real PostgreSQL 17 server
+(`services/experiment_controller/tests/unit/test_postgres_queue.py` — they
+honestly SKIP when no server is reachable, including the concurrent-workers
+test proving two workers never lease one job). The queue shares the `jobs`
+table schema with `apps/api/db/models.py::JobModel` (whichever side creates it,
+the other reuses it — checkfirst) and is importable dependency-free
+(`sqlalchemy` is an optional extra: `arena-controller[postgres]`; driver is
+psycopg or pg8000). Honest remaining gap: the control plane still orchestrates
+experiments with asyncio tasks — WIRING the orchestration onto this queue is
+the next step; shipping the queue without that wiring is not yet claimed as
+"done". The optional experiment archive (`apps/api/db/archive.py`) is the first
+live consumer of the database layer.
 
 ## Context
 A queueing mechanism is needed for asynchronous execution of jobs, for scaling, and for avoiding job loss during outages. An extra queueing service (Redis, RabbitMQ) increases the operational burden.
@@ -28,16 +33,21 @@ The job queue is built on a PostgreSQL table with an atomic lease mechanism base
 ## Türkçe
 
 ## Durum
-Accepted — kısmi uygulama (2026-12-02 güncellemesi). Dürüst mevcut durum:
-test edilmiş uygulama süreç-içi `InMemoryJobQueue` (tam lease/heartbeat/
-idempotens mantığıyla); kontrol düzlemi deneyleri asyncio görevleriyle
-yönetmeye devam ediyor. Aşağıdaki PostgreSQL tablo tasarımı plandır; SQLAlchemy
-şemasında karşılık gelen `jobs` tablosu zaten var (taşınabilir JSON kolonu) ve
-`FOR UPDATE SKIP LOCKED` kullanan Postgres-backed `JobQueue`, erişilebilir bir
-PostgreSQL örneğiyle DÜRÜSTÇE test edilebileceği zaman yazılacak (gerçek
-sunucuya hiç bağlanmamış bir kuyruk "persistent" olarak etiketlenmez). İsteğe
-bağlı deney arşivi (`apps/api/db/archive.py`) bu veritabanı katmanının ilk
-canlı tüketicisidir.
+Accepted — kuyruk uygulandı ve GERÇEK PostgreSQL'e karşı test edildi (2026-12-02
+güncellemesi). `SqlalchemyJobQueue` (InMemory ile aynı modül) atomik
+`FOR UPDATE SKIP LOCKED` lease, heartbeat, idempotent enqueue,
+max-attempts'a kadar retry (+ kalıcı `last_error`) ve priority sıralaması
+sağlar; altı entegrasyon testi gerçek PostgreSQL 17 sunucusuna karşı koşar
+(`services/experiment_controller/tests/unit/test_postgres_queue.py` — sunucu
+erişilemezse dürüstçe SKIP olur; iki worker'ın aynı işi kiralamadığını kanıtlayan
+eşzamanlılık testi dahil). Kuyruk, `apps/api/db/models.py::JobModel` ile aynı
+`jobs` tablo şemasını paylaşır (tabloyu hangi taraf yaratırsa öteki kullanır —
+checkfirst) ve bağımlılıksız import edilir (`sqlalchemy` opsiyonel extra:
+`arena-controller[postgres]`; sürücü psycopg veya pg8000). Dürüst kalan boşluk:
+kontrol düzlemi deneyleri hâlâ asyncio görevleriyle yönetiyor — orkestrasyonu
+bu kuyruğa BAĞLAMAK sonraki adımdır; kuyruğun kendisi bu bağlama rağmen "bitti"
+ilan edilmez. İsteğe bağlı deney arşivi (`apps/api/db/archive.py`) veritabanı
+katmanının ilk canlı tüketicisidir.
 
 ## Bağlam
 Görevlerin asenkron yürütülmesi, ölçeklenmesi ve kesintilerde iş kaybı yaşanmaması için bir kuyruk mekanizması gerekir. Ekstra bir kuyruk servisi (Redis, RabbitMQ) operasyonel yükü artırır.

@@ -48,10 +48,17 @@ def archive_status() -> dict[str, Any]:
     """``/readyz`` ve teşhis için dürüst arşiv durumu."""
     url = archive_url()
     if not url:
-        return {"enabled": False, "note": "ARENA_DATABASE_URL/DATABASE_URL tanımsız — arşiv kapalı (dosya tabanlı state doğruluk kaynağı)"}
+        return {
+            "enabled": False,
+            "note": "ARENA_DATABASE_URL/DATABASE_URL tanımsız — arşiv kapalı"
+            " (dosya tabanlı state doğruluk kaynağı)",
+        }
     engine = get_engine()
     if engine is None:
-        return {"enabled": False, "note": "Arşiv motoru yaratılamadı (sürücü eksik/URL geçersiz) — koşular etkilenmez"}
+        return {
+            "enabled": False,
+            "note": "Arşiv motoru yaratılamadı (sürücü eksik/URL geçersiz) — koşular etkilenmez",
+        }
     return {"enabled": True, "dialect": engine.dialect.name}
 
 
@@ -97,7 +104,11 @@ def mirror_experiment(experiment: dict[str, Any], candidates: list[dict[str, Any
         return False
     try:
         with Session(engine) as session:
-            project = _ensure_project(session, str(experiment.get("project_id") or "default"), str(experiment.get("project_name") or "default"))
+            project = _ensure_project(
+                session,
+                str(experiment.get("project_id") or "default"),
+                str(experiment.get("project_name") or "default"),
+            )
             spec_id = str(experiment.get("spec_id") or f"spec_{exp_id}")
             spec = session.get(TaskSpecModel, spec_id)
             if spec is None:
@@ -117,7 +128,9 @@ def mirror_experiment(experiment: dict[str, Any], candidates: list[dict[str, Any
             row.model_snapshot = str(experiment.get("model_snapshot") or "")[:255] or "unknown"
             row.status = str(experiment.get("status") or "unknown")[:50]
             row.started_at = _parse_ts(experiment.get("started_at"))
-            row.completed_at = _parse_ts(experiment.get("completed_at")) or datetime.now(timezone.utc)
+            row.completed_at = _parse_ts(experiment.get("completed_at")) or datetime.now(
+                timezone.utc
+            )
             for cand in candidates:
                 cand_id = str(cand.get("id", ""))
                 if not cand_id:

@@ -141,7 +141,10 @@ workers execute inside the API process. The sandbox network in Compose is
 reserved for the planned worker isolation in ADR-0004. With this stack the
 API's `DATABASE_URL` enables the experiment archive (terminal experiments +
 candidate metric summaries mirrored to PostgreSQL); locally without Compose the
-archive stays off unless you set `ARENA_DATABASE_URL` yourself.
+archive stays off unless you set `ARENA_DATABASE_URL` yourself. If port 5432 is
+taken by another project, override the host port with `ARENA_PG_PORT` (e.g.
+5433) — the arena's own test container (`arena-pg`) uses this pattern user-level
+via Docker, no admin required.
 
 ## Model gateway: transports & token counting
 

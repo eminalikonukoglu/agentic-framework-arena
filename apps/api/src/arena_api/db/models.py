@@ -91,6 +91,9 @@ class JobModel(Base):
     lease_owner = Column(String(100), nullable=True)
     lease_expires_at = Column(DateTime(timezone=True), nullable=True)
     idempotency_key = Column(String(128), unique=True, nullable=True)
+    # ADR-012 paritesi: SqlalchemyJobQueue son hata mesajını kalıcı yazar
+    # (InMemory kuyrukta yutulan bilgi artık her iki uygulamada da saklanır).
+    last_error = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 

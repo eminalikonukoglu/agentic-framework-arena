@@ -12,5 +12,10 @@ dependencies = [
     "arena-contracts",
 ]
 
+[project.optional-dependencies]
+# ADR-012: Postgres-backed kalıcı kuyruk (SKIP LOCKED) isteğe bağlıdır;
+# InMemory kuyruk sıfır ek bağımlılıkla çalışmaya devam eder.
+postgres = ["sqlalchemy>=2.0"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/arena_controller"]
