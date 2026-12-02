@@ -1,17 +1,18 @@
-# Script to validate and maintain contracts
-Write-Host "Validating and synchronizing contracts..." -ForegroundColor Cyan
+# Contracts: validate JSON Schemas and (re)generate Python/TypeScript types.
+# C1 kapanışı: üretim ARTIK GERÇEK — scripts/generate_contracts.py şemalardan
+# generated.ts + generated.py üretir (deterministik çıktı, drift testi var).
+Write-Host "Validating and generating contracts..." -ForegroundColor Cyan
 
-$schemaFiles = Get-ChildItem -Path "packages/contracts/schemas/*.json"
-Write-Host "Found $($schemaFiles.Count) JSON Schema contracts."
-
-foreach ($file in $schemaFiles) {
-    try {
-        $content = Get-Content $file.FullName -Raw | ConvertFrom-Json
-        Write-Host "  Valid JSON: $($file.Name)" -ForegroundColor Gray
-    } catch {
-        Write-Error "Invalid JSON in schema: $($file.Name)"
-        exit 1
-    }
+python (Join-Path $PSScriptRoot "generate_contracts.py")
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Contract generation failed."
+    exit 1
 }
 
-Write-Host "Contracts validated successfully!" -ForegroundColor Green
+python (Join-Path $PSScriptRoot "generate_contracts.py") --check
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Contract drift detected."
+    exit 1
+}
+
+Write-Host "Contracts generated and verified!" -ForegroundColor Green
