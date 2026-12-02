@@ -1,0 +1,197 @@
+{
+  "framework": "langgraph",
+  "image": "arena-worker-langgraph:local",
+  "image_id": "sha256:b07cdbecedd4f4d05376705e685d882cb2c7ae767b82b73d6aa7caf942da7b40",
+  "image_created": "2026-12-02T13:31:26.094246725Z",
+  "python": "Python 3.12.16",
+  "generated_at": "2026-12-02T14:44:37.147143+00:00",
+  "inventory_method": "pip list --format json (imaj içinde koştu)",
+  "package_count": 44,
+  "packages": [
+    {
+      "name": "annotated-types",
+      "version": "0.8.0"
+    },
+    {
+      "name": "anyio",
+      "version": "4.16.0"
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20"
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.3"
+    },
+    {
+      "name": "distro",
+      "version": "1.9.0"
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0"
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9"
+    },
+    {
+      "name": "httpcore2",
+      "version": "2.17.0"
+    },
+    {
+      "name": "httpx",
+      "version": "0.29.0"
+    },
+    {
+      "name": "httpx2",
+      "version": "2.17.0"
+    },
+    {
+      "name": "idna",
+      "version": "3.20"
+    },
+    {
+      "name": "jsonpatch",
+      "version": "1.48"
+    },
+    {
+      "name": "jsonpointer",
+      "version": "3.12"
+    },
+    {
+      "name": "langchain-core",
+      "version": "1.8.5"
+    },
+    {
+      "name": "langchain-protocol",
+      "version": "0.0.22"
+    },
+    {
+      "name": "langgraph",
+      "version": "1.0.5"
+    },
+    {
+      "name": "langgraph-checkpoint",
+      "version": "3.0.1"
+    },
+    {
+      "name": "langgraph-prebuilt",
+      "version": "1.0.13"
+    },
+    {
+      "name": "langgraph-sdk",
+      "version": "0.3.15"
+    },
+    {
+      "name": "langsmith",
+      "version": "0.16.4"
+    },
+    {
+      "name": "orjson",
+      "version": "3.13.0"
+    },
+    {
+      "name": "ormsgpack",
+      "version": "1.13.1"
+    },
+    {
+      "name": "packaging",
+      "version": "26.4"
+    },
+    {
+      "name": "pip",
+      "version": "25.0.1"
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.4"
+    },
+    {
+      "name": "pydantic_core",
+      "version": "2.50.5"
+    },
+    {
+      "name": "pydantic-settings",
+      "version": "2.16.3"
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.4"
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.4"
+    },
+    {
+      "name": "regex",
+      "version": "2026.11.30"
+    },
+    {
+      "name": "requests",
+      "version": "2.34.2"
+    },
+    {
+      "name": "requests-toolbelt",
+      "version": "1.0.0"
+    },
+    {
+      "name": "sniffio",
+      "version": "1.3.1"
+    },
+    {
+      "name": "structlog",
+      "version": "24.4.0"
+    },
+    {
+      "name": "tenacity",
+      "version": "9.2.1"
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.14.0"
+    },
+    {
+      "name": "truststore",
+      "version": "0.10.5"
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0"
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.5"
+    },
+    {
+      "name": "urllib3",
+      "version": "2.8.0"
+    },
+    {
+      "name": "uuid_utils",
+      "version": "0.20.0"
+    },
+    {
+      "name": "websockets",
+      "version": "17.4"
+    },
+    {
+      "name": "xxhash",
+      "version": "4.1.0"
+    },
+    {
+      "name": "zstandard",
+      "version": "0.25.0"
+    }
+  ],
+  "pinned_expectation": {
+    "package": "langgraph",
+    "version": "1.0.5"
+  },
+  "pinned_match": true,
+  "honest_notes": [
+    "image_id yerel config özetidir; registry digest'i değildir",
+    "SBOM şeması SPDX/CycloneDX değildir — minimal doğrulanabilir envanter"
+  ]
+}

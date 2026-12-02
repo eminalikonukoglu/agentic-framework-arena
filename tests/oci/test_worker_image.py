@@ -1,16 +1,15 @@
-"""ADR-0004 prototip: worker'ın izole OCI imajında gerçek koşumu.
+"""ADR-0004 prototip: worker'ların izole OCI imajlarında gerçek koşumu.
 
 Dürüst önkoşullar:
 - ``docker version`` çalışmıyorsa SKIP (Docker yok).
-- ``arena-worker-langgraph:local`` imajı yoksa SKIP — imajı
-  ``scripts/build_worker_image.ps1`` (veya doğrudan docker build) üretir;
-  test sahte bir konteynerle geçmez.
+- Parametrenin imajı yerelde yoksa O parametre için SKIP — imajı
+  ``scripts/build_worker_image.ps1`` üretir; test sahte bir konteynerle geçmez.
 
 Kanıtlanan iddialar (her koşuda doğrulanır):
 1. Konteyner ``--network none`` + ``--read-only`` + non-root (65534) +
    ``--cap-drop ALL`` ile koşar — izolasyon bayrakları komutun kendisinde.
 2. Worker protokolü uçtan uca çalışır: stdin görev → JSONL olaylar +
-   ``sdk_run_summary`` (sdk_versions içinde pinli langgraph).
+   ``sdk_run_summary`` (sdk_versions içinde PINLİ framework sürümü).
 3. Ağ kapalıyken model çağrıları dürüstçe mock kaynağıyla işaretlenir.
 """
 
@@ -22,7 +21,11 @@ import subprocess
 
 import pytest
 
-IMAGE = "arena-worker-langgraph:local"
+# (imaj, framework, pinli sürüm) — bridge sdk_versions bunları dürüstçe raporlar.
+_CASES = [
+    ("arena-worker-langgraph:local", "langgraph", "1.0.5"),
+    ("arena-worker-adk:local", "google-adk", "1.20.0"),
+]
 
 _TASK = {
     "run_id": "oci_smoke_1",
@@ -59,13 +62,10 @@ def _docker_available() -> bool:
     return result.returncode == 0
 
 
-def _image_present() -> bool:
-    docker = _docker_exe()
-    if docker is None:
-        return False
+def _image_present(docker: str, image: str) -> bool:
     try:
         result = subprocess.run(  # noqa: S603 — argv test tarafından sabitlenir
-            [docker, "image", "inspect", IMAGE, "--format", "{{.Id}}"],
+            [docker, "image", "inspect", image, "--format", "{{.Id}}"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -76,18 +76,18 @@ def _image_present() -> bool:
     return result.returncode == 0
 
 
-pytestmark = [
-    pytest.mark.skipif(not _docker_available(), reason="Docker erişilemedi"),
-    pytest.mark.skipif(
-        _docker_available() and not _image_present(),
-        reason=f"{IMAGE} imajı yok — scripts/build_worker_image.ps1 ile üretin",
-    ),
-]
+pytestmark = pytest.mark.skipif(not _docker_available(), reason="Docker erişilemedi")
 
 
-def test_worker_runs_isolated_in_oci_image(tmp_path) -> None:
+@pytest.mark.parametrize(("image", "framework", "pinned_version"), _CASES)
+def test_worker_runs_isolated_in_oci_image(
+    image: str, framework: str, pinned_version: str
+) -> None:
     docker = _docker_exe()
-    assert docker is not None  # skipif zaten güvence verdi; tip daraltma için
+    assert docker is not None  # pytestmark zaten güvence verdi; tip daraltma için
+    if not _image_present(docker, image):
+        pytest.skip(f"{image} imajı yok — scripts/build_worker_image.ps1 ile üretin")
+
     cmd = [
         docker, "run", "--rm", "-i",
         "--network", "none",            # ADR-0004: sandbox ağ
@@ -100,7 +100,7 @@ def test_worker_runs_isolated_in_oci_image(tmp_path) -> None:
         "--security-opt", "no-new-privileges",
         "--env", "ARENA_USAGE_LEDGER=",  # konteyner içinde kalıcı ledger YOK
         "--env", "ARENA_PROVIDER_API_KEY=",
-        IMAGE,
+        image,
     ]
     proc = subprocess.run(  # noqa: S603 — argv test tarafından sabitlenir
         cmd,
@@ -125,7 +125,10 @@ def test_worker_runs_isolated_in_oci_image(tmp_path) -> None:
             events.append(record)
 
     assert summary is not None, "sdk_run_summary satırı eksik"
-    assert "langgraph" in (summary.get("sdk_versions") or {}), summary.get("sdk_versions")
+    versions = summary.get("sdk_versions") or {}
+    # Tek SDK'lı imaj: yalnız KENDİ framework'ünün PINLİ sürümü raporlanır;
+    # eksik SDK uydurulmaz (diğer framework versions'ta OLMAZ).
+    assert versions == {framework: pinned_version}, versions
     output = summary.get("output") or {}
     assert output.get("status") == "completed", output
     # İzolasyon + anahtarsız koşum = dürüst mock kaynağı.

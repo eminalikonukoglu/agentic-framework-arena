@@ -18,11 +18,13 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+from arena_api import container_executor
+from arena_api import sdk_bridge_common as common
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 _BRIDGE_PACKAGE = "benchmarks.pilot.sdk_bridge"
@@ -40,32 +42,12 @@ _OFF_VALUES = {"off", "0", "false", "no"}
 
 def _venv_python() -> Path | None:
     """Pilot venv yorumlayıcısı (uv sync ürünü); yoksa None."""
-    candidates = [
-        REPO_ROOT / "benchmarks" / "pilot" / ".venv" / "Scripts" / "python.exe",
-        REPO_ROOT / "benchmarks" / "pilot" / ".venv" / "bin" / "python",
-    ]
-    for candidate in candidates:
-        if candidate.is_file():
-            return candidate
-    return None
+    return common.venv_python()
 
 
 def _child_env(run_id: str) -> dict[str, str]:
     """Alt süreç env'i: repo paketleri PYTHONPATH'te, ledger izole dosyada."""
-    env = os.environ.copy()
-    repo_paths = [
-        str(REPO_ROOT),
-        str(REPO_ROOT / "packages" / "kernel" / "src"),
-        str(REPO_ROOT / "packages" / "contracts" / "python" / "src"),
-        str(REPO_ROOT / "packages" / "worker-sdk" / "python" / "src"),
-        str(REPO_ROOT / "services" / "model_gateway" / "src"),
-    ]
-    existing = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = os.pathsep.join([*repo_paths, existing]) if existing else os.pathsep.join(repo_paths)
-    # İki süreç aynı JSONL dosyasına yazamaz: child kendi izole sink'ine yazar;
-    # satırlar ana ledger'a record_request ile işlenir.
-    env["ARENA_USAGE_LEDGER"] = str(REPO_ROOT / "data" / f"sdk_child_ledger_{run_id}.jsonl")
-    return env
+    return common.child_env(run_id)
 
 
 def probe() -> dict[str, Any] | None:
@@ -125,26 +107,6 @@ def wants_sdk(framework_id: str, source: str | None = None) -> bool:
     return manifest.get("simulation") == "sdk-integration"
 
 
-def _documents_from_input(input_ref: str) -> list[dict[str, str]]:
-    """Iskeletin belge okuma mantığının aynısı (repo-göreli veya mutlak yol)."""
-    path = Path(input_ref)
-    if not path.is_absolute():
-        path = REPO_ROOT / input_ref
-    folder = path.parent
-    if folder.is_dir():
-        documents = [
-            {"id": f"doc{i}", "text": file.read_text(encoding="utf-8")}
-            for i, file in enumerate(sorted(folder.glob("*.txt")), 1)
-        ]
-        if documents:
-            return documents
-    raise RuntimeError(f"Benchmark girdi belgeleri okunamadı: {input_ref}")
-
-
-def _unavailable(reason: str) -> dict[str, Any]:
-    return {"status": "unavailable", "reason": reason}
-
-
 def run_sdk_repetition(
     framework_id: str,
     run_id: str,
@@ -157,27 +119,69 @@ def run_sdk_repetition(
 ) -> dict[str, Any]:
     """Bir tekrarı SDK alt sürecinde koşturur.
 
+    Backend seçimi ``ARENA_SDK_BACKEND`` ile yapılır: ``venv`` (varsayılan;
+    pilot venv alt süreci) ya da ``oci``/``container`` (izole imaj,
+    ``container_executor``). OCI istenmiş ama ortam yoksa koşum SAHTE OCI gibi
+    gösterilmez: dürüst gerekçeyle venv yoluyla DEVAM edilir ve not, sonucun
+    ``sdk`` alanında taşınır; venv da yoksa ``unavailable`` döner (referans
+    işçiye düşülür, nedeni ``sdk.fallback`` olayıyla raporlanır).
+
     Dönen şekil: {"status": "done", "result": <run_worker dönüş şekli>} ya da
     {"status": "unavailable", "reason": ...} (çağıran referans yoluna düşer).
     """
+    oci_note: str | None = None
+    if container_executor.selected_backend() in {"oci", "container"}:
+        oci_outcome = container_executor.run_container_repetition(
+            framework_id=framework_id,
+            run_id=run_id,
+            experiment_id=experiment_id,
+            candidate_id=candidate_id,
+            repetition=repetition,
+            input_ref=input_ref,
+            watchdog_seconds=watchdog_seconds,
+            on_event=on_event,
+        )
+        if oci_outcome["status"] == "done":
+            return oci_outcome
+        oci_note = (
+            "OCI istendi ancak kullanılamadı"
+            f" ({oci_outcome.get('reason', '?')}); venv SDK yoluyla devam"
+        )
+    return _run_venv_repetition(
+        framework_id=framework_id,
+        run_id=run_id,
+        experiment_id=experiment_id,
+        candidate_id=candidate_id,
+        repetition=repetition,
+        input_ref=input_ref,
+        watchdog_seconds=watchdog_seconds,
+        on_event=on_event,
+        oci_note=oci_note,
+    )
+
+
+def _run_venv_repetition(
+    framework_id: str,
+    run_id: str,
+    experiment_id: str,
+    candidate_id: str,
+    repetition: int,
+    input_ref: str,
+    watchdog_seconds: float,
+    on_event: Any,
+    oci_note: str | None,
+) -> dict[str, Any]:
+    """Pilot venv alt sürecinde bir tekrar (``run_sdk_repetition`` venv bacağı)."""
     environment = probe()
     if environment is None:
-        return _unavailable("SDK ortamı hazır değil (benchmarks/pilot/.venv yok veya SDK import'u başarısız)")
+        reason = "SDK ortamı hazır değil (benchmarks/pilot/.venv yok veya SDK import'u başarısız)"
+        return common.unavailable(f"{oci_note} — {reason}" if oci_note else reason)
     python = Path(environment["python"])
     try:
-        documents = _documents_from_input(input_ref)
+        task = common.build_bridge_task(run_id, experiment_id, candidate_id, repetition, input_ref)
     except (OSError, RuntimeError) as exc:
-        return _unavailable(f"SDK girdi belgeleri okunamadı: {exc}")
+        return common.unavailable(f"SDK girdi belgeleri okunamadı: {exc}")
 
-    task = {
-        "run_id": run_id,
-        "candidate_id": candidate_id,
-        "experiment_id": experiment_id,
-        "repetition": repetition,
-        "input_ref": input_ref,
-        "documents": documents,
-        "gateway_base_url": os.getenv("ARENA_GATEWAY_BASE_URL", "http://127.0.0.1:8000/v1"),
-    }
     started = time.perf_counter()
     child_ledger = REPO_ROOT / "data" / f"sdk_child_ledger_{run_id}.jsonl"
     try:
@@ -193,21 +197,12 @@ def run_sdk_repetition(
             env=_child_env(run_id),
         )
     except subprocess.TimeoutExpired:
-        duration_ms = (time.perf_counter() - started) * 1000
-        return {
-            "status": "done",
-            "result": {
-                "output": None,
-                "events": [],
-                "error": f"watchdog timeout after {watchdog_seconds:g}s (sdk subprocess)",
-                "duration_ms": duration_ms,
-                "usage": {"requests_count": 0, "total_tokens": 0, "usage_source": "unknown"},
-                "execution_mode": "sdk",
-                "sdk": {"note": "subprocess killed at watchdog"},
-            },
-        }
+        result = common.watchdog_result(watchdog_seconds, started, "sdk subprocess")
+        if oci_note:
+            result["result"]["sdk"]["note"] = oci_note
+        return result
     except OSError as exc:
-        return _unavailable(f"SDK alt süreci başlatılamadı: {exc}")
+        return common.unavailable(f"SDK alt süreci başlatılamadı: {exc}")
     finally:
         try:
             child_ledger.unlink(missing_ok=True)
@@ -215,69 +210,22 @@ def run_sdk_repetition(
             pass
 
     duration_ms = (time.perf_counter() - started) * 1000
-    events: list[dict[str, Any]] = []
-    summary: dict[str, Any] | None = None
-    for line in (completed.stdout or "").splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            payload = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(payload, dict) and payload.get("type") == "sdk_run_summary":
-            summary = payload
-        elif isinstance(payload, dict) and "seq" in payload and "type" in payload:
-            record = {"seq": payload["seq"], "type": payload["type"], "payload": payload.get("payload") or {}}
-            events.append(record)
-            if on_event is not None:
-                try:
-                    on_event(record)
-                except Exception:  # noqa: BLE001 — canlı akış hatası koşuyu düşürmez
-                    pass
+    events, summary = common.parse_bridge_stream(completed.stdout, on_event)
 
     if summary is None:
         # Özet yok: ya bridge import'u patladı (ortam sorunu → dürüst fallback)
         # ya da beklenmedik bir çökme. Import hatalarını ayırt et.
         stderr_head = (completed.stderr or "")[-400:]
         if "ModuleNotFoundError" in stderr_head or "ImportError" in stderr_head:
-            return _unavailable(f"SDK köprüsü import hatası: {stderr_head.strip().splitlines()[-1] if stderr_head.strip() else 'bilinmiyor'}")
-        return {
-            "status": "done",
-            "result": {
-                "output": None,
-                "events": events,
-                "error": f"sdk bridge failed (rc={completed.returncode}): {stderr_head.strip()[-200:] or 'çıktı yok'}",
-                "duration_ms": duration_ms,
-                "usage": {"requests_count": 0, "total_tokens": 0, "usage_source": "unknown"},
-                "execution_mode": "sdk",
-                "sdk": {"stderr_tail": stderr_head.strip()[-200:]},
-            },
-        }
+            head_last = stderr_head.strip().splitlines()[-1] if stderr_head.strip() else "bilinmiyor"
+            reason = f"SDK köprüsü import hatası: {head_last}"
+            return common.unavailable(f"{oci_note} — {reason}" if oci_note else reason)
+        tail = stderr_head.strip()[-200:] or "çıktı yok"
+        error = f"sdk bridge failed (rc={completed.returncode}): {tail}"
+        return _done_with_error(error, events, duration_ms, oci_note, stderr_head)
 
     # Alt süreç usage kayıtlarını kanonik ana ledger'a işle (kaynak dürüst etiketle).
-    from arena_contracts import UsageRecord, UsageSource
-    from arena_gateway.runtime import get_gateway
-
-    gateway = get_gateway()
-    for row in summary.get("usage_records") or []:
-        try:
-            source = UsageSource(str(row.get("usage_source", "unknown")))
-        except ValueError:
-            source = UsageSource.UNKNOWN
-        gateway.ledger.record_request(
-            run_id=run_id,
-            phase=str(row.get("phase", "benchmark")),
-            model=str(row.get("model", summary.get("model_id", "unknown"))),
-            usage=UsageRecord(
-                prompt_tokens=int(row.get("prompt_tokens", 0)),
-                completion_tokens=int(row.get("completion_tokens", 0)),
-                total_tokens=int(row.get("prompt_tokens", 0)) + int(row.get("completion_tokens", 0)),
-                reasoning_tokens=row.get("reasoning_tokens"),
-                cached_prompt_tokens=row.get("cached_prompt_tokens"),
-                usage_source=source,
-            ),
-        )
+    common.merge_child_usage(summary, run_id)
 
     return {
         "status": "done",
@@ -286,12 +234,39 @@ def run_sdk_repetition(
             "events": events,
             "error": summary.get("error"),
             "duration_ms": duration_ms,
-            "usage": gateway.run_usage(run_id),
+            "usage": common.run_usage(run_id),
             "execution_mode": "sdk",
             "sdk": {
+                "backend": "venv",
+                **({"note": oci_note} if oci_note else {}),
                 "sdk_versions": summary.get("sdk_versions"),
                 "sdk_import_ms": summary.get("sdk_import_ms"),
                 "child_model_id": summary.get("model_id"),
+            },
+        },
+    }
+
+
+def _done_with_error(
+    error: str,
+    events: list[dict[str, Any]],
+    duration_ms: float,
+    oci_note: str | None,
+    stderr_head: str,
+) -> dict[str, Any]:
+    return {
+        "status": "done",
+        "result": {
+            "output": None,
+            "events": events,
+            "error": error,
+            "duration_ms": duration_ms,
+            "usage": {"requests_count": 0, "total_tokens": 0, "usage_source": "unknown"},
+            "execution_mode": "sdk",
+            "sdk": {
+                "backend": "venv",
+                **({"note": oci_note} if oci_note else {}),
+                "stderr_tail": stderr_head.strip()[-200:],
             },
         },
     }

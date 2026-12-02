@@ -1,22 +1,40 @@
 # ADR 0004: Runtime isolation and versioned OCI manifests
 
 ## Status
-Accepted — first REAL prototype landed (updated 2026-12-02). The langgraph
-worker now runs in a dedicated OCI image (`docker/worker-langgraph.Dockerfile`,
-built by `scripts/build_worker_image.ps1`) with the pinned real SDK
-(langgraph==1.0.5). The isolation test
-(`tests/oci/test_worker_image.py`, honest-skip without Docker/image) executes
-the worker with `--network none`, a read-only root filesystem, non-root user
-(65534), `--cap-drop ALL` and `no-new-privileges`, feeding the task via stdin
-and verifying the JSONL event stream + `sdk_run_summary` (real `sdk_versions`,
-honest `usage_source: mock` while offline). Bridge improvements enabling this:
-`preload_sdks`/`sdk_versions` are framework-filtered, so a single-SDK image
-never imports the missing SDK and never fabricates its version.
-Honest remaining gap: this is a prototype for ONE framework — the remaining
-nine runtimes, versioned image builds with digest push to a registry, SBOM
-scanning, and the main app actually scheduling workers into containers are
-future work; `manifest.yaml` `image_digest` stays empty until a real image is
-pushed, and nothing claims full isolation today.
+Accepted — first REAL prototype landed and the PRODUCTION PATH is open
+(updated 2026-12-02, second revision). Current state:
+
+1. **Two images are really built and run:** `docker/worker-langgraph.Dockerfile`
+   (langgraph==1.0.5) and `docker/worker-adk.Dockerfile` (google-adk==1.20.0);
+   `scripts/build_worker_image.ps1` builds both. The isolation tests
+   (`tests/oci/test_worker_image.py`, parametrized over both images,
+   honest-skip without Docker/image) execute each worker with
+   `--network none`, a read-only root filesystem, non-root user (65534),
+   `--cap-drop ALL` and `no-new-privileges`, and verify the JSONL event stream
+   + `sdk_run_summary` (a single-SDK image reports ONLY its own pinned
+   version; honest `usage_source: mock` while offline).
+2. **The main app can now actually schedule workers into containers:** with
+   `ARENA_SDK_BACKEND=oci`, `sdk_executor.run_sdk_repetition` executes the run
+   inside the isolated image (`container_executor.py`); the run record carries
+   `execution_mode: "sdk-oci"` with the image id and isolation note in its
+   `sdk` field. When Docker/the image is unavailable the run is NEVER faked as
+   OCI — it falls back to the (real) venv SDK path with an honest note, or
+   honestly reports unavailable. Default venv path unchanged — OCI is opt-in.
+   End-to-end proof: `tests/oci/test_container_executor_e2e.py`
+   (API → runner → container).
+3. **SBOM/manifest records:** `scripts/record_image_sbom.py` writes the
+   in-image `pip list` inventory plus the image id to
+   `artifacts/oci/*.sbom.json`; `tests/oci/test_image_sbom.py` verifies the
+   record matches the live image and the pinned SDK is really installed.
+4. **Multi-process proof (queue side):** `test_postgres_queue_multiprocess.py`
+   proves 4 separate OS processes lease and complete 8 jobs with zero
+   double-leases in persistent PostgreSQL.
+
+Honest remaining gap: the remaining eight runtimes have no SDK bridge (and
+therefore no images); images are not pushed to a registry yet — `manifest.yaml`
+`image_digest` stays empty, and the SBOM record is not SPDX/CycloneDX-schema
+(it is a minimal verifiable inventory). None of these gaps is ever claimed as
+"full isolation" in the product.
 
 ## Context
 Different Python packages (e.g. LangGraph and CrewAI) have dependency conflicts, and the executed candidate code must be prevented from harming the system.
@@ -33,21 +51,40 @@ Each framework is packaged as a separate OCI (Docker) container image. Images ar
 ## Türkçe
 
 ## Durum
-Accepted — İLK GERÇEK prototip tamamlandı (2026-12-02 güncellemesi). langgraph
-worker'ı artık özel bir OCI imajında koşuyor (`docker/worker-langgraph.Dockerfile`,
-`scripts/build_worker_image.ps1` ile üretilir; pinli gerçek SDK langgraph==1.0.5).
-İzolasyon testi (`tests/oci/test_worker_image.py` — Docker/imaj yoksa dürüstçe
-skip) worker'ı `--network none`, salt-okunur kök dosya sistemi, non-root
-kullanıcı (65534), `--cap-drop ALL` ve `no-new-privileges` ile koşturur; stdin
-görevini JSONL olay akışı + `sdk_run_summary`'ye (gerçek `sdk_versions`,
-çevrimdışıyken dürüst `usage_source: mock`) doğrular. Bunu mümkün kılan köprü
-düzenlemesi: `preload_sdks`/`sdk_versions` artık framework'e göre filtrelenir —
-tek SDK'lı imaj eksik SDK'yı import etmez, sürümünü de uydurmaz.
-Dürüst kalan boşluk: bu TEK framework için prototiptir — kalan 9 runtime,
-digest push'lu sürümlü imaj üretimi, SBOM taraması ve ana uygulamanın worker'ları
-gerçekten konteynere planlaması gelecek iştir; imaj bir kayıt defterine
-push edilene dek `manifest.yaml` `image_digest` boş kalır ve bugün tam
-izolasyon iddiası yoktur.
+Accepted — İLK GERÇEK prototip tamamlandı ve ÜRETİM YOLU AÇILDI (2026-12-02,
+ikinci güncelleme). Mevcut durum:
+
+1. **İki imaj gerçekten üretilir ve koşar:** `docker/worker-langgraph.Dockerfile`
+   (langgraph==1.0.5) ve `docker/worker-adk.Dockerfile` (google-adk==1.20.0);
+   `scripts/build_worker_image.ps1` her ikisini üretir. İzolasyon testleri
+   (`tests/oci/test_worker_image.py`, iki imaj parametrik, Docker/imaj yoksa
+   dürüst skip) her imajı `--network none`, salt-okunur kök dosya sistemi,
+   non-root (65534), `--cap-drop ALL`, `no-new-privileges` ile koşturup JSONL
+   olay akışı + `sdk_run_summary`'yi doğrular (tek SDK'lı imaj yalnız KENDİ
+   pinli sürümünü raporlar; eksik SDK uydurmaz; çevrimdışıyken dürüst
+   `usage_source: mock`).
+2. **Ana uygulama worker'ı GERÇEKTEN konteynere planlayabiliyor:**
+   `ARENA_SDK_BACKEND=oci` verildiğinde `sdk_executor.run_sdk_repetition`
+   koşumu izole imajda yürütür (`container_executor.py`); koşu kaydı
+   `execution_mode: "sdk-oci"` taşır, imaj kimliği ve izolasyon notu `sdk`
+   alanındadır. Docker/imaj yoksa koşum SAHTE OCI gibi GÖSTERİLMEZ: dürüst
+   gerekçeyle (gerçek) venv SDK yoluna düşer, not sonuçta taşınır; venv da
+   yoksa dürüstçe unavailable. Varsayılan venv yolu değişmedi — OCI opt-in.
+   Uçtan uca kanıt: `tests/oci/test_container_executor_e2e.py`
+   (API → runner → konteyner).
+3. **SBOM/manifest kaydı:** `scripts/record_image_sbom.py` imaj İÇİNDE koşan
+   `pip list` envanterini + imaj kimliğini `artifacts/oci/*.sbom.json` altına
+   yazar; `tests/oci/test_image_sbom.py` kaydın canlı imajla aynı olduğunu ve
+   pinli SDK'nın gerçekten kurulu olduğunu doğrular.
+4. **Çok-süreçli kanıt (kuyruk tarafı):** `test_postgres_queue_multiprocess.py`
+   4 ayrı OS process'inin 8 işi çift kiralamadan tamamladığını kalıcı
+   PostgreSQL'de kanıtlar.
+
+Dürüst kalan boşluk: kalan 8 runtime'ın SDK köprüsü (dolayısıyla imajları) yok;
+imajlar henüz kayıt defterine push edilmedi — `manifest.yaml` `image_digest`
+boş kalır ve SBOM kaydı SPDX/CycloneDX şemasında değildir (minimal
+doğrulanabilir envanter). Bu boşluklar üründe "tam izolasyon" iddiası olarak
+ASLA beyan edilmez.
 
 ## Bağlam
 Farklı Python paketleri (örn. LangGraph ve CrewAI) bağımlılık çakışması yaşar ve çalıştırılan aday kodlarının sisteme zarar vermemesi gerekir.

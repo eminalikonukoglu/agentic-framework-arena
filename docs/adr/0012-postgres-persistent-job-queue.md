@@ -27,6 +27,14 @@ separate decision. The optional experiment archive
 (`apps/api/db/archive.py`) was the first live consumer of the database layer;
 queue mode is the second.
 
+**Cross-process proof (new):** `test_postgres_queue_multiprocess.py` runs 4
+SEPARATE operating-system processes (Windows spawn) as workers against the
+real PostgreSQL queue: 8 jobs are each leased exactly once (attempts stay 1),
+all land `completed`, and no job is processed twice — SKIP LOCKED holds across
+process boundaries, not just asyncio tasks. The constructor also accepts a
+plain SQLAlchemy URL string now (it builds the engine itself), which is what
+standalone worker processes pass in.
+
 ## Context
 A queueing mechanism is needed for asynchronous execution of jobs, for scaling, and for avoiding job loss during outages. An extra queueing service (Redis, RabbitMQ) increases the operational burden.
 
@@ -63,6 +71,14 @@ bekleyen işleri CANCELLED eder. **Varsayılan `semaphore` davranışı değişm
 kuyruk modu opt-in'dir; tam varsayılan geçiş ayrı bir karardır.
 İsteğe bağlı deney arşivi (`apps/api/db/archive.py`) veritabanı katmanının ilk
 canlı tüketicisiydi; kuyruk modu ikincisidir.
+
+**Süreçler-arası kanıt (yeni):** `test_postgres_queue_multiprocess.py` 4 AYRI
+işletim-sistemi sürecini (Windows spawn) gerçek PostgreSQL kuyruğuna worker
+olarak bağlar: 8 işin her biri tam bir kez kiralanır (attempts 1 kalır), tümü
+`completed` olur ve hiçbir iş iki kez koşulmaz — SKIP LOCKED asyncio görevleri
+değil SÜREÇLER arasında da tutar. Constructor artık ham SQLAlchemy URL dizgesi
+de kabul eder (engine'i kendisi kurar) — ayrı worker süreçlerinin geçireceği
+biçim budur.
 
 ## Bağlam
 Görevlerin asenkron yürütülmesi, ölçeklenmesi ve kesintilerde iş kaybı yaşanmaması için bir kuyruk mekanizması gerekir. Ekstra bir kuyruk servisi (Redis, RabbitMQ) operasyonel yükü artırır.

@@ -188,6 +188,13 @@ class SqlalchemyJobQueue:
     _TABLE_NAME = "jobs"
 
     def __init__(self, engine: Any, *, default_lease_seconds: int = 60) -> None:
+        # ``str`` verilirse SQLAlchemy Engine'i üret (çok-süreçli worker'ların
+        # yalnız URL taşıyabilmesi için) — sürücü prefix'i zorunludur
+        # (örn. postgresql+psycopg://), ham ``postgresql://`` psycopg2 ister.
+        if isinstance(engine, str):
+            from sqlalchemy import create_engine
+
+            engine = create_engine(engine, future=True)
         self._engine = engine
         self._default_lease = default_lease_seconds
         self._ensure_table()

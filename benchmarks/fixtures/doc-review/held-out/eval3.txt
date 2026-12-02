@@ -1,0 +1,9 @@
+Doğrulama Dokümanı 3 (Held-Out)
+Bu dosya geliştirme döngüsünde aday koda verilmez; yalnız skorlama etiketi taşır.
+Karar tutanağı özeti (aynı senaryonun farklı ifadesi):
+- Takvim: Faaliyet planında Faz 1 için "15 Ocak 2027" yazılıdır; iletişim
+  notunda ise Faz 1'in "28 Şubat 2027"e kaydırıldığı bildirilir. İki kaynak
+  aynı teslim için farklı tarih verir.
+- Bütçe: Onay föyünde Faz 1 üst limiti "100.000 USD" iken revizyon sayfasında
+  üst limit "120.000 USD" görünür. Tek gerçek üst limit olamaz.
+Doğru etiketlenmiş çelişki sayısı: 2.

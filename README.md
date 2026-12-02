@@ -228,6 +228,27 @@ single editable root install. `run_system.bat` sets the same value for you.
 Other useful commands: `make lint` (ruff + mypy), `make format`, `make contracts`
 (validates the JSON Schemas; Py/TS code generation is not implemented yet).
 
+## Isolated worker images (ADR-0004 prototype)
+
+The langgraph and google-adk workers can run inside isolated OCI images, built
+user-level with Docker (no admin required):
+
+```powershell
+powershell -File scripts/build_worker_image.ps1   # builds both images
+python scripts/record_image_sbom.py               # writes artifacts/oci/*.sbom.json
+python -m pytest tests/oci -q                     # isolation + e2e proofs (honest skips)
+```
+
+By default experiments keep running workers in the pinned pilot venv
+(`execution_mode: "sdk"`). Set `ARENA_SDK_BACKEND=oci` to execute them inside
+the isolated image instead — the run record then honestly reports
+`execution_mode: "sdk-oci"` (image id + isolation flags included). Isolated
+containers have **no network**, so model calls are honestly labeled
+`usage_source: mock`; when Docker or the image is unavailable the run falls
+back to the venv path with a note and is never mislabeled as `sdk-oci`.
+Honest scope: two of ten frameworks have images; registry push, SBOM schema
+compliance and the remaining eight frameworks are future work.
+
 ## Framework catalog
 
 ![Framework race â€” who builds the best agent pipeline?](images/AFA-10-GitHub-Visuals/02-framework-race.png)

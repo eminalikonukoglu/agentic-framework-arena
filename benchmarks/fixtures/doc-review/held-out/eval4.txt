@@ -1,0 +1,8 @@
+Doğrulama Dokümanı 4 (Held-Out)
+Bu dosya geliştirme döngüsünde aday koda verilmez; yalnız skorlama etiketi taşır.
+Kısa sunum notu biçiminde özet (aynı senaryonun farklı ifadesi):
+1) Tarihler çelişiyor: Faz 1 teslimi bir belgede "15 Ocak 2027", diğerinde
+   "28 Şubat 2027" olarak geçer; her ikisi de aynı teslime atfedilir.
+2) Tutarlar çelişiyor: Faz 1 bütçe tavanı bir belgede "100.000 USD",
+   diğerinde "120.000 USD" olarak geçer; yekûn tutarlı değil.
+Doğru etiketlenmiş çelişki sayısı: 2.

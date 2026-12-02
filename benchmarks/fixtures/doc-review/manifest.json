@@ -1,6 +1,6 @@
 {
   "benchmark_id": "doc-review",
-  "version": 1,
+  "version": 2,
   "public_samples": [
     {
       "path": "public/sample1.txt",
@@ -41,6 +41,58 @@
     {
       "path": "held-out/eval2.txt",
       "sha256": "78ef154589b1fd102b63113292310bf167b3d3942048ffe589f07aa1926cab5f",
+      "aspects": [
+        {
+          "id": "conflict-deadline",
+          "aspect": "teslim tarihi",
+          "keywords": [
+            "teslim tarihi",
+            "tarihler çelişiyor",
+            "15 ocak",
+            "28 şubat"
+          ]
+        },
+        {
+          "id": "conflict-budget",
+          "aspect": "bütçe",
+          "keywords": [
+            "bütçe",
+            "tutarlar çelişiyor",
+            "100.000",
+            "120.000"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "held-out/eval3.txt",
+      "sha256": "76c264ef1f8547937fb384f4c7303280b1ba0be2ca04dc4538157732cd145cb0",
+      "aspects": [
+        {
+          "id": "conflict-deadline",
+          "aspect": "teslim tarihi",
+          "keywords": [
+            "teslim tarihi",
+            "tarihler çelişiyor",
+            "15 ocak",
+            "28 şubat"
+          ]
+        },
+        {
+          "id": "conflict-budget",
+          "aspect": "bütçe",
+          "keywords": [
+            "bütçe",
+            "tutarlar çelişiyor",
+            "100.000",
+            "120.000"
+          ]
+        }
+      ]
+    },
+    {
+      "path": "held-out/eval4.txt",
+      "sha256": "6203480abcffa11d17ffb476dacd12be5491c6539f1a5ef8aa7717fabc9272ed",
       "aspects": [
         {
           "id": "conflict-deadline",

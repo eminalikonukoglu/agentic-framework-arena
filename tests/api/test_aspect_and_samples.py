@@ -100,11 +100,20 @@ def test_multi_sample_average_in_count_proxy() -> None:
     assert score["conflict_f1"] == 0.5833
 
 
-def test_stock_fixture_has_two_labeled_samples_with_aspects() -> None:
-    """Stok fixture: 2 held-out örnek, her ikisi de etiketli + aspect'li."""
+_EXPECTED_HELD_OUT_SAMPLES = 4  # fixture v2: eval1-4 (bilinçli sabit)
+_TERMINAL = {"completed", "failed", "cancelled"}
+
+
+def test_stock_fixture_held_out_samples_are_labeled_with_aspects() -> None:
+    """Stok fixture (v2): held-out örneklerin TAMAMI etiketli + aspect'li.
+
+    v2 büyütmesi: 2 → 4 örnek (eval3/eval4, aynı etiketli gerçeğin farklı
+    ifadeleri). Sayı bilinçli sabitlenir — fixture değişimi bu testi de
+    bilinçli güncelletir.
+    """
     fixture = runner.fixture_state()
     samples = fixture["held_out_samples"]
-    assert len(samples) == 2
+    assert len(samples) == _EXPECTED_HELD_OUT_SAMPLES
     assert all(s["labeled"] == 2 for s in samples)
     assert all(len(s["aspects"]) == 2 for s in samples)
     assert fixture["integrity_verified"] is True
