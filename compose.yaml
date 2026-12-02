@@ -79,6 +79,48 @@ services:
       - control
       - sandbox
 
+  # --- Örnek profil (kullanmak için yorumdan çıkarın): MCP sunucusu + arena CLI ---
+  # docker compose --profile mcp up -d
+  #
+  # MCP sunucusu (services/mcp_server, araç adı: arena-mcp) REST API'yi HTTP
+  # üzerinden çağırır; Claude Desktop / Codex / Gemini CLI gibi istemciler
+  # stdio modunda `uv run arena-mcp` ile bağlanır. Bu servis streamable-http
+  # modunu yayınlar:
+  #
+  # mcp-server:
+  #   build:
+  #     context: .
+  #     dockerfile: services/mcp_server/Dockerfile
+  #   container_name: arena-mcp
+  #   profiles: ["mcp"]
+  #   environment:
+  #     ARENA_API_URL: http://api:8000
+  #     ARENA_MCP_TOKEN: ${ARENA_MCP_TOKEN:-}
+  #   ports:
+  #     - "127.0.0.1:8090:8090"
+  #   networks:
+  #     - control
+  #   depends_on:
+  #     api:
+  #       condition: service_healthy
+  #
+  # arena CLI bir uygulama konteyneri değil; host'ta `uv run arena setup` /
+  # `arena doctor` şeklinde çalıştırılması önerilir. Sadece kalıcı kurulum
+  # gerekiyorsa şu şekil kullanılabilir:
+  #
+  # arena-cli:
+  #   image: ghcr.io/astral-sh/uv:python3.12-bookworm
+  #   container_name: arena-cli
+  #   profiles: ["mcp"]
+  #   working_dir: /workspace
+  #   volumes:
+  #     - ./:/workspace
+  #   environment:
+  #     ARENA_API_URL: http://api:8000
+  #   entrypoint: ["uv", "run", "arena"]
+  #   networks:
+  #     - control
+
 networks:
   control:
     driver: bridge

@@ -30,6 +30,10 @@ if defined ARENA_PROVIDER_API_KEY (
     echo [*] Provider key detected - benchmark workers will call the real model.
 ) else (
     echo [!] ARENA_PROVIDER_API_KEY not set - benchmark workers fall back to the mock model.
+    echo [!] Ipucu: saglayici secimi, anahtar girisi ve canli dogrulamayi tek komutta
+    echo     yapmak icin su komutu calistirin ^(yeni depoda 1 dakikada kurulum^):
+    echo         uv run --package arena-cli arena setup     ^(veya^: python -m arena_cli setup^)
+    echo     Saglayici tablosu ve anahtar kaynaklari: docs\providers.md
 )
 
 :: Configure PYTHONPATH for all kernel, contracts, SDKs, and services

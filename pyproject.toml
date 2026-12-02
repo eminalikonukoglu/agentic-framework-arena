@@ -45,6 +45,7 @@ members = [
     "services/evaluation",
     "services/recommendation",
     "services/artifact_exporter",
+    "services/mcp_server",
     "apps/api",
     "apps/cli",
 ]

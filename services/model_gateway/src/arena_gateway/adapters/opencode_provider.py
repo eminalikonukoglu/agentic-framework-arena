@@ -18,6 +18,7 @@ import time
 from typing import Any
 import httpx
 from arena_contracts import CapabilityStatus, UsageRecord, UsageSource
+from arena_gateway.adapters._probe import probe_failed, probe_pending
 from arena_gateway.domain.token_counter import count_tokens, token_counter_available
 from arena_kernel.errors import ArenaError
 
@@ -70,10 +71,10 @@ class OpenCodeServerAdapter:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 response = await client.get(f"{self.base_url}/api/model", headers=self._auth_header())
         except httpx.RequestError:
-            return {key: CapabilityStatus.FAILED for key in _PROBE_CAPABILITIES}
+            return probe_failed()
         if response.status_code != 200:
-            return {key: CapabilityStatus.FAILED for key in _PROBE_CAPABILITIES}
-        return {key: CapabilityStatus.PENDING_PROVIDER_PROBE for key in _PROBE_CAPABILITIES}
+            return probe_failed()
+        return probe_pending()
 
     async def complete(
         self,

@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "arena-mcp-server"
+version = "0.1.0"
+description = "Agentic Arena MCP server: drives the REST control plane from MCP clients (Claude Desktop, Codex CLI, Gemini CLI)"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.28.0",
+]
+
+[project.scripts]
+arena-mcp = "arena_mcp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/arena_mcp"]

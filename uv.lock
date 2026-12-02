@@ -13,6 +13,7 @@ members = [
     "arena-evaluation",
     "arena-gateway",
     "arena-kernel",
+    "arena-mcp-server",
     "arena-recommendation",
     "arena-shared-tool-sdk",
     "arena-telemetry",
@@ -197,11 +198,18 @@ dependencies = [
     { name = "arena-kernel" },
 ]
 
+[package.optional-dependencies]
+postgres = [
+    { name = "sqlalchemy" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "arena-contracts", editable = "packages/contracts/python" },
     { name = "arena-kernel", editable = "packages/kernel" },
+    { name = "sqlalchemy", marker = "extra == 'postgres'", specifier = ">=2.0" },
 ]
+provides-extras = ["postgres"]
 
 [[package]]
 name = "arena-evaluation"
@@ -257,6 +265,17 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.7.0" },
     { name = "structlog", specifier = ">=24.4.0" },
 ]
+
+[[package]]
+name = "arena-mcp-server"
+version = "0.1.0"
+source = { editable = "services/mcp_server" }
+dependencies = [
+    { name = "httpx" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "httpx", specifier = ">=0.28.0" }]
 
 [[package]]
 name = "arena-recommendation"

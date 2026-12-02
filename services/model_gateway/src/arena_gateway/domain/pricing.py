@@ -34,8 +34,14 @@ _CATALOG: dict[str, tuple[float, float]] = {
     "claude-sonnet-4": (3.00, 15.00),
     "claude-haiku-4": (0.80, 4.00),
     "claude-opus-4": (15.00, 75.00),
+    # Claude 4-5 ailesi (uzun önek eşleşmesi kısa öneki gölgeler: örn.
+    # "claude-sonnet-4-5-..." artık 4-5 fiyatına düşer, 4'ün değil).
+    "claude-sonnet-4-5": (3.00, 15.00),
+    "claude-haiku-4-5": (1.00, 5.00),
+    "claude-opus-4-5": (5.00, 25.00),
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-2.5-flash-lite": (0.10, 0.40),
 }
 
 _EXACT_COST_SOURCES = ("provider_reported", "derived")
