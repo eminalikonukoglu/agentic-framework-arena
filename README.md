@@ -2,11 +2,11 @@
 
 AFA is an open-source workbench for comparing agent workflow designs on your own task. Review the results against your criteria and export a selected workflow.
 
-[Try the offline demo](#quick-start-windows) Â· [Framework catalog](#framework-catalog) Â· [Contribute](CONTRIBUTING.md)
+[Try the offline demo](#quick-start-windows) · [Framework catalog](#framework-catalog) · [Contribute](CONTRIBUTING.md)
 
 **Current status.** The main app's ten catalog entries run as reference worker simulations â€” refined into framework-specific worker code by a build-time agent (and audited by a domain-expert agent) whenever the design provider is configured. The offline app uses a deterministic mock model. The separate native SDK pilot runs LangGraph and Google ADK on three public tasks with scripted model responses or an explicitly configured live provider. Worker isolation for the main app is planned in [ADR-0004](docs/adr/0004-runtime-isolation-versioned-oci.md).
 
-[Open the interactive pilot demo](https://eminalikonukoglu.github.io/agentic-framework-arena/) Â· [Run the native SDK pilot](benchmarks/pilot/README.md) Â· [Read the benchmark plan](docs/plans/native-benchmark-preview.md)
+[Open the interactive pilot demo](https://eminalikonukoglu.github.io/agentic-framework-arena/) · [Run the native SDK pilot](benchmarks/pilot/README.md) · [Read the benchmark plan](docs/plans/native-benchmark-preview.md)
 
 ![Concept diagram of the AFA workflow](images/AFA-10-GitHub-Visuals/01-architecture.png)
 
