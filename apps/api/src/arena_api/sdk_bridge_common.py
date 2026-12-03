@@ -183,9 +183,45 @@ else:  # pragma: no cover
     )
 
 
+if sys.platform == "win32":  # pragma: no cover — platformdal sabit
+    _VENV_BIN = "Scripts"
+    _VENV_PYTHON = "python.exe"
+else:  # pragma: no cover
+    _VENV_BIN = "bin"
+    _VENV_PYTHON = "python"
+
+# Pilot venv (langgraph + google-adk, uv.lock ile pinli) dışındaki framework'ler
+# KENDİ izole köprü venv'lerinde koşar (benchmarks/bridges/<fw>): SDK'lar arası
+# bağımlılık çakışması imkânsızlaşır, pilot venv bozulmadan kalır.
+_BRIDGE_VENV_FRAMEWORKS = (
+    "crewai",
+    "agno",
+    "llama-agents",
+    "microsoft-af",
+    "openai-agents",
+    "pydantic-ai",
+    "smolagents",
+)
+
+
 def venv_python() -> Path | None:
     """Pilot venv yorumlayıcısı (uv sync ürünü); yoksa None."""
     for candidate in _VENV_PYTHON_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def bridge_python(framework: str) -> Path | None:
+    """Framework'in KENDİ yorumlayıcısı (pilot venv ya da izole köprü venv)."""
+    if framework not in _BRIDGE_VENV_FRAMEWORKS:
+        return venv_python()
+    root = REPO_ROOT / "benchmarks" / "bridges" / framework / ".venv"
+    for candidate in (
+        root / _VENV_BIN / _VENV_PYTHON,
+        root / ("bin" if sys.platform == "win32" else "Scripts")
+        / ("python" if sys.platform == "win32" else "python.exe"),
+    ):
         if candidate.is_file():
             return candidate
     return None
@@ -204,6 +240,9 @@ def child_env(run_id: str) -> dict[str, str]:
     existing = env.get("PYTHONPATH", "")
     joined = os.pathsep.join([*repo_paths, existing]) if existing else os.pathsep.join(repo_paths)
     env["PYTHONPATH"] = joined
+    # Türkçe/emoji içeren olay satırları Windows cp1252 konsolunda bozulmasın;
+    # bazı kütüphanelerin (crewai) kendi log Handler'ları UTF-8 varsayar.
+    env["PYTHONUTF8"] = "1"
     # İki süreç aynı JSONL dosyasına yazamaz: child kendi izole sink'ine yazar;
     # satırlar ana ledger'a record_request ile işlenir.
     env["ARENA_USAGE_LEDGER"] = str(REPO_ROOT / "data" / f"sdk_child_ledger_{run_id}.jsonl")

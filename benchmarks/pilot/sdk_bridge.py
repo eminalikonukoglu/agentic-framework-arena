@@ -126,9 +126,42 @@ def build_steps(protocol: WorkerProtocol, documents: list[dict[str, str]]) -> di
     return {"read_documents": read_documents, "identify_conflicts": identify_conflicts, "generate_report": generate_report}
 
 
+def _neutralize_library_dotenv() -> None:
+    """Kütüphane auto-.env yüklemesini nötrle (dürüstlük koruması).
+
+    crewai ve smolagents import anında ``load_dotenv()`` çağırır: repo kökündeki
+    ``.env`` parent'a DANİŞMEDEN sürece sızar (ör. anahtarsız bir çevrimdışı
+    koşum, kütüphane yüzünden aniden GERÇEK sağlayıcıya geçebilir — crewai
+    koşumlarında gözlemlendi). Köprü sözleşmesi nettir: sağlayıcı
+    yapılandırması yalnızca parent'ın açıkça geçirdiği ortam değişkenlerinden
+    gelir; bu yüzden dotenv auto-load köprü sürecinde bilinçli olarak kapatılır.
+    """
+    try:
+        import dotenv
+    except ImportError:
+        return
+    dotenv.load_dotenv = lambda *args, **kwargs: False  # type: ignore[method-assign, assignment]
+    dotenv.find_dotenv = lambda *args, **kwargs: ""  # type: ignore[method-assign, assignment]
+
+
 def main() -> int:
+    _neutralize_library_dotenv()
     parser = argparse.ArgumentParser(description="Arena SDK bridge (subprocess worker)")
-    parser.add_argument("--framework", required=True, choices=("langgraph", "google-adk"))
+    parser.add_argument(
+        "--framework",
+        required=True,
+        choices=(
+            "langgraph",
+            "google-adk",
+            "crewai",
+            "agno",
+            "llama-agents",
+            "microsoft-af",
+            "openai-agents",
+            "pydantic-ai",
+            "smolagents",
+        ),
+    )
     args = parser.parse_args()
 
     try:

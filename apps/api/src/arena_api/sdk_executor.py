@@ -28,21 +28,53 @@ from arena_api import sdk_bridge_common as common
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 _BRIDGE_PACKAGE = "benchmarks.pilot.sdk_bridge"
-_SUPPORTED_FRAMEWORKS = ("langgraph", "google-adk")
+# B kapanışı + genişletme: 9 Python framework'ü GERÇEK SDK orkestrasyonuyla
+# koşar (langgraph/google-adk pilot venv'inde; diğer 7'si KENDİ izole köprü
+# venv'inde — benchmarks/bridges/<fw>). mastra TypeScript'tir: Python köprüsüne
+# katılamaz, dürüst kapsam dışıdır (manifest simulation değeri değişmez).
+_SUPPORTED_FRAMEWORKS = (
+    "langgraph",
+    "google-adk",
+    "crewai",
+    "agno",
+    "llama-agents",
+    "microsoft-af",
+    "openai-agents",
+    "pydantic-ai",
+    "smolagents",
+)
 
-# Süreç ömrü boyunca probe sonucu önbelleği (SDK import'u pahalıdır).
+# Süreç ömrü boyunca probe sonucu önbelleği (SDK import'u pahalıdır) —
+# framework başına ayrı: her framework kendi venv'inde/imajında probe edilir.
 _PROBE_LOCK = threading.Lock()
-_PROBE_CACHE: dict[str, Any] | None = None
-_PROBE_DONE = False
+_PROBE_CACHE: dict[str, dict[str, Any]] = {}
+_PROBE_DONE: set[str] = set()
+_ADAPTERS_MODULE: dict[str, Any] = {}
 
 # Kapatma anahtarı: ARENA_SDK_EXECUTION=off → SDK yolu tamamen devre dışı
 # (referans işçi davranışı), UI yine dürüst "reference-worker" gösterir.
 _OFF_VALUES = {"off", "0", "false", "no"}
 
 
-def _venv_python() -> Path | None:
-    """Pilot venv yorumlayıcısı (uv sync ürünü); yoksa None."""
-    return common.venv_python()
+def _adapters():
+    """adapters.py'yi dosya yolundan yükler (parent'ta benchmarks paketi kurulmayabilir).
+
+    Modül düzeyinde yalnız stdlib import'u var (SDK import'ları fonksiyon
+    içindedir) — yükleme güvenlidir. PRELOAD_MODULES haritası probe ile ortaktır.
+    """
+    import importlib.util
+
+    cached = _ADAPTERS_MODULE.get("module")
+    if cached is not None:
+        return cached
+    path = REPO_ROOT / "benchmarks" / "pilot" / "adapters.py"
+    spec = importlib.util.spec_from_file_location("_arena_bridge_adapters", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"adapters.py yüklenemedi: {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _ADAPTERS_MODULE["module"] = module
+    return module
 
 
 def _child_env(run_id: str) -> dict[str, str]:
@@ -50,40 +82,54 @@ def _child_env(run_id: str) -> dict[str, str]:
     return common.child_env(run_id)
 
 
-def probe() -> dict[str, Any] | None:
-    """SDK ortamı gerçekten kullanılabilir mi? (bir kez, sonra önbellek)."""
-    global _PROBE_CACHE, _PROBE_DONE
+def probe(framework_id: str = "langgraph") -> dict[str, Any] | None:
+    """Framework'in KENDİ SDK ortamı kullanılabilir mi? (bir kez, sonra önbellek).
+
+    Pilot framework'leri pilot venv'de, diğer yedi framework kendi izole köprü
+    venv'inde probe edilir: import başarısızsa ortam YOK demektir — sahte
+    geçiş üretilmez, koşum dürüstçe referans yoluna düşer. Varsayılan argüman
+    (langgraph) eski çağrı biçimiyle uyumluluğu korur.
+    """
     with _PROBE_LOCK:
-        if _PROBE_DONE:
-            return _PROBE_CACHE
-        _PROBE_DONE = True
-        python = _venv_python()
+        if framework_id in _PROBE_DONE:
+            return _PROBE_CACHE.get(framework_id)
+        _PROBE_DONE.add(framework_id)
+        python = common.bridge_python(framework_id)
         if python is None:
-            _PROBE_CACHE = None
+            _PROBE_CACHE[framework_id] = {}
             return None
         try:
+            modules = _adapters().PRELOAD_MODULES[framework_id]
+        except (ImportError, KeyError, OSError):
+            _PROBE_CACHE[framework_id] = {}
+            return None
+        import_statement = "; ".join(f"import {name}" for name in modules)
+        try:
             completed = subprocess.run(  # noqa: S603 — sabit argümanlar, repo yorumlayıcısı
-                [str(python), "-c", "import langgraph.graph, google.adk.agents"],
+                [str(python), "-c", import_statement],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=120,
+                timeout=300,
                 cwd=str(REPO_ROOT),
             )
         except (OSError, subprocess.TimeoutExpired):
-            _PROBE_CACHE = None
+            _PROBE_CACHE[framework_id] = {}
             return None
-        _PROBE_CACHE = {"python": str(python)} if completed.returncode == 0 else None
-        return _PROBE_CACHE
+        if completed.returncode == 0:
+            _PROBE_CACHE[framework_id] = {"python": str(python)}
+        else:
+            _PROBE_CACHE[framework_id] = {}
+        return _PROBE_CACHE[framework_id]
 
 
 def reset_probe_cache() -> None:
     """Probe önbelleğini sıfırlar (testler / uv sync sonrası)."""
-    global _PROBE_CACHE, _PROBE_DONE
+    global _PROBE_CACHE
     with _PROBE_LOCK:
-        _PROBE_CACHE = None
-        _PROBE_DONE = False
+        _PROBE_CACHE = {}
+        _PROBE_DONE.clear()
 
 
 def wants_sdk(framework_id: str, source: str | None = None) -> bool:
@@ -171,10 +217,13 @@ def _run_venv_repetition(
     on_event: Any,
     oci_note: str | None,
 ) -> dict[str, Any]:
-    """Pilot venv alt sürecinde bir tekrar (``run_sdk_repetition`` venv bacağı)."""
-    environment = probe()
-    if environment is None:
-        reason = "SDK ortamı hazır değil (benchmarks/pilot/.venv yok veya SDK import'u başarısız)"
+    """Framework'in KENDİ izole venv'inde bir tekrar (``run_sdk_repetition`` bacağı)."""
+    environment = probe(framework_id)
+    if not environment:
+        reason = (
+            f"SDK ortamı hazır değil (framework={framework_id}; venv yok veya "
+            f"SDK import'u başarısız)"
+        )
         return common.unavailable(f"{oci_note} — {reason}" if oci_note else reason)
     python = Path(environment["python"])
     try:

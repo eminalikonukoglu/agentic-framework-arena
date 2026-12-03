@@ -34,8 +34,51 @@ def test_wants_sdk_gating() -> None:
     assert sdk_executor.wants_sdk("google-adk", None) is True
     # Ajan zenginleştirilmiş kod yalnız referans orkestrasyonla koşar.
     assert sdk_executor.wants_sdk("langgraph", "def run_pipeline(...)") is False
-    # Köprü yalnız pilot'ta kanıtlanmış bağları destekler.
-    assert sdk_executor.wants_sdk("crewai", None) is False
+    # 9 Python framework'ü köprüde destekleniyor; mastra (TypeScript) değil.
+    assert sdk_executor.wants_sdk("crewai", None) is True
+    assert sdk_executor.wants_sdk("smolagents", None) is True
+    assert sdk_executor.wants_sdk("mastra", None) is False
+
+
+_EXPECTED_CONFLICTS = 2  # mock deterministik: teslim tarihi + bütçe çelişkisi
+
+
+@pytest.mark.parametrize(
+    "framework",
+    [
+        "langgraph",
+        "google-adk",
+        "crewai",
+        "agno",
+        "llama-agents",
+        "microsoft-af",
+        "openai-agents",
+        "pydantic-ai",
+        "smolagents",
+    ],
+)
+def test_sdk_repetition_real_per_framework(framework: str) -> None:
+    """Uçtan uca: runner.run_worker → sdk_executor → framework'ün KENDİ venv'i.
+
+    Her framework kendi izole köprü venv'inde GERÇEK SDK orkestrasyonuyla
+    koşar; mock sağlayıcı deterministik 2 çelişki üretir ve kullanım dürüstçe
+    ``mock`` etiketlidir. Ortam yoksa test dürüstçe atlanır.
+    """
+    if sdk_executor.probe(framework) is None:
+        pytest.skip(f"SDK ortamı yok: benchmarks/bridges/{framework} venv'i kurulmalı")
+    result = runner.run_worker(framework, "exp_sdktest", "can_sdktest", 1)
+    assert result["execution_mode"] == "sdk", result.get("error")
+    assert result["error"] is None
+    output = result["output"]
+    assert output["status"] == "completed"
+    assert output["conflict_count"] == _EXPECTED_CONFLICTS
+    # Alt süreç usage'ı ana ledger'a işlendi: kaynak dürüst etiketle.
+    assert result["usage"]["requests_count"] == 2
+    assert result["usage"]["usage_source"] == "mock"
+    assert result["sdk"]["sdk_versions"][framework]
+    # Olaylar gerçek SDK düğüm olaylarıdır (node.start/finish).
+    event_types = {event["type"] for event in result["events"]}
+    assert "node.start" in event_types
 
 
 def test_langgraph_sdk_repetition_real() -> None:
@@ -44,7 +87,7 @@ def test_langgraph_sdk_repetition_real() -> None:
     assert result["error"] is None
     output = result["output"]
     assert output["status"] == "completed"
-    assert output["conflict_count"] == 2
+    assert output["conflict_count"] == _EXPECTED_CONFLICTS
     # Alt süreç usage'ı ana ledger'a işlendi: kaynak dürüst etiketle.
     assert result["usage"]["requests_count"] == 2
     assert result["usage"]["usage_source"] == "mock"

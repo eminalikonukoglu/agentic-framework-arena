@@ -10,11 +10,16 @@ image_digest: ""
 lockfile_sha256: ""
 docs_revision: "v1.26.0"
 worker_protocol: 1
-# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
-# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
-# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
-simulation: reference-worker
-implementation: embedded-sim
+# [SDK entegrasyonu 2026-12-03] Koşular KENDİ izole köprü venv'inde
+# (benchmarks/bridges/microsoft-af) GERÇEK agent-framework Workflow (WorkflowBuilder + @handler executor grafiği) orkestrasyonuyla yürütülüyor
+# (sdk_executor + benchmarks/pilot/sdk_bridge). Ortam hazır değilse koşum
+# dürüst şekilde `sdk.fallback` olayıyla referans işçiye düşer — asla "sdk"
+# gibi gösterilmez. Kanıt: benchmarks/bridges/microsoft-af venv'i, mock sağlayıcıyla
+# conflict_count=2 (public doc-review sample'ları).
+# OCI imajı HENÜZ üretilmedi: image_digest/lockfile_sha256 bilinçli boş;
+# capability değerleri hâlâ beyandır (declared) — platform doğrulaması yok.
+simulation: sdk-integration
+implementation: native-worker
 capabilities:
   tool_calling: declared
   streaming: declared
