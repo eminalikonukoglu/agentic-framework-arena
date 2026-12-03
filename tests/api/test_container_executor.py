@@ -36,13 +36,16 @@ def test_build_container_command_has_full_isolation() -> None:
 
 
 def test_selected_backend_defaults_and_honest_invalid() -> None:
-    assert container_executor.selected_backend() == "venv"
+    # 2026-12-03 kararı: varsayılan OCI (dürüst venv fallback'i mekanizması
+    # sayesinde güvenli — bkz. container_executor.DEFAULT_BACKEND docstring).
+    assert container_executor.selected_backend() == "oci"
     with pytest.MonkeyPatch.context() as mp:
-        mp.setenv(container_executor.BACKEND_ENV, "oci")
-        assert container_executor.selected_backend() == "oci"
-        mp.setenv(container_executor.BACKEND_ENV, "bogus-mod")
-        # Bilinmeyen değer SAHTE OCI YOLU AÇMAZ — dürüst venv'e düşer.
+        mp.setenv(container_executor.BACKEND_ENV, "venv")
         assert container_executor.selected_backend() == "venv"
+        mp.setenv(container_executor.BACKEND_ENV, "bogus-mod")
+        # Bilinmeyen değer SAHTE YOL AÇMAZ — dürüst varsayılana (oci) döner;
+        # ortam yoksa koşum katmanı venv'e dürüst gerekçeyle düşer.
+        assert container_executor.selected_backend() == "oci"
 
 
 def test_environment_ready_gives_honest_reasons(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -106,13 +109,22 @@ def test_oci_fallback_is_honest_not_fake(monkeypatch: pytest.MonkeyPatch) -> Non
     assert "SDK ortamı hazır değil" in outcome["reason"]
 
 
-def test_default_backend_never_touches_container_path(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_default_backend_attempts_container_and_falls_back_honestly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-12-03: varsayılan backend OCI'dır; container yolu DENER, düşerse dürüst.
+
+    Varsayılanla koşum container_executor'a GİDER (env set edilmemişken bile);
+    imaj yoksa dönen not venv'e düşüşü dürüstçe açıklar ve sonuç asla sahte
+    "sdk-oci" taşımaz.
+    """
     container_calls: list[str] = []
 
     def spy(**kwargs):
         container_calls.append(str(kwargs.get("framework_id")))
         return {"status": "unavailable", "reason": "spy"}
 
+    monkeypatch.delenv(container_executor.BACKEND_ENV, raising=False)
     monkeypatch.setattr(container_executor, "run_container_repetition", spy)
     monkeypatch.setattr(sdk_executor, "probe", lambda framework_id=None: None)
     outcome = sdk_executor.run_sdk_repetition(
@@ -123,10 +135,11 @@ def test_default_backend_never_touches_container_path(monkeypatch: pytest.Monkey
         repetition=1,
         input_ref="benchmarks/fixtures/doc-review/public/sample1.txt",
     )
+    # Varsayılan OCI: container yolu denendi (spy çağrıldı)...
+    assert container_calls == ["langgraph"]
+    # ...ve kullanılamadığında sonuç DÜRÜST unavailable (sahte sdk-oci yok).
     assert outcome["status"] == "unavailable"
-    assert "OCI" not in outcome["reason"]
-    # Güvence: container_executor hiç çağrılmadı.
-    assert container_calls == []
+    assert "spy" in outcome["reason"]
 
 
 def test_images_cover_supported_frameworks() -> None:

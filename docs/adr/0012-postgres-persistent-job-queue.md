@@ -80,6 +80,14 @@ değil SÜREÇLER arasında da tutar. Constructor artık ham SQLAlchemy URL dizg
 de kabul eder (engine'i kendisi kurar) — ayrı worker süreçlerinin geçireceği
 biçim budur.
 
+**Varsayılan kararı (2026-12-03): kuyruk modu OPT-IN KALIR.**
+`ARENA_EXPERIMENT_SCHEDULER=queue` bilinçli bir tercih olarak kalır;
+varsayılan `semaphore` değişmez. Gerekçe: kuyruk modunun TAM biçimi kalıcı
+PostgreSQL gerektirir; PG'yi varsayılan paketlemenin parçası yapmak ayrı bir
+altyapı kararıdır (5433 arena örneği geliştirme ortamı içindir). Kanıtlar
+(uzun koşum kira/heartbeat, iptal, süreçler-arası çift kiralama yok) hazır;
+geçiş için ek ölçüm gerekmiyor — gereken, PG dağıtımı kararının alınmasıdır.
+
 ## Bağlam
 Görevlerin asenkron yürütülmesi, ölçeklenmesi ve kesintilerde iş kaybı yaşanmaması için bir kuyruk mekanizması gerekir. Ekstra bir kuyruk servisi (Redis, RabbitMQ) operasyonel yükü artırır.
 

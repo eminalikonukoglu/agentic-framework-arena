@@ -165,9 +165,9 @@ def run_sdk_repetition(
 ) -> dict[str, Any]:
     """Bir tekrarı SDK alt sürecinde koşturur.
 
-    Backend seçimi ``ARENA_SDK_BACKEND`` ile yapılır: ``venv`` (varsayılan;
-    pilot venv alt süreci) ya da ``oci``/``container`` (izole imaj,
-    ``container_executor``). OCI istenmiş ama ortam yoksa koşum SAHTE OCI gibi
+    Backend seçimi ``ARENA_SDK_BACKEND`` ile yapılır: ``oci``/``container``
+    (varsayılan; izole imaj, ``container_executor``) ya da ``venv`` (pilot venv
+    alt süreci). OCI istenmiş ama ortam yoksa koşum SAHTE OCI gibi
     gösterilmez: dürüst gerekçeyle venv yoluyla DEVAM edilir ve not, sonucun
     ``sdk`` alanında taşınır; venv da yoksa ``unavailable`` döner (referans
     işçiye düşülür, nedeni ``sdk.fallback`` olayıyla raporlanır).

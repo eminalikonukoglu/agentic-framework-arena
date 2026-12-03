@@ -17,8 +17,9 @@ _EXPECTED_HELD_OUT = 4
 
 @pytest.fixture(autouse=True)
 def _sdk_on(monkeypatch: pytest.MonkeyPatch):
-    """Bu modülde SDK yolu bilinçli olarak AÇIK (gerçek entegrasyon testi)."""
+    """Bu modülde SDK yolu açık ve VENV backend sabit (varsayılan OCI'dan bağımsız)."""
     monkeypatch.setenv("ARENA_SDK_EXECUTION", "on")
+    monkeypatch.setenv("ARENA_SDK_BACKEND", "venv")
 
 
 def test_logistics_fixture_integrity_and_labels() -> None:

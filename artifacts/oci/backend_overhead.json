@@ -1,0 +1,44 @@
+{
+  "framework": "langgraph",
+  "provider": "mock",
+  "repetitions": 3,
+  "note": "g\u00f6stergelik tek-makine g\u00f6zlemi; benchmark de\u011fil",
+  "results": [
+    {
+      "backend": "venv",
+      "execution_modes": [
+        "sdk",
+        "sdk",
+        "sdk"
+      ],
+      "wall_ms": [
+        38342.7,
+        17336.0,
+        14660.2
+      ],
+      "median_ms": 17336.0,
+      "spread_ms": [
+        14660.2,
+        38342.7
+      ]
+    },
+    {
+      "backend": "oci",
+      "execution_modes": [
+        "sdk-oci",
+        "sdk-oci",
+        "sdk-oci"
+      ],
+      "wall_ms": [
+        5282.0,
+        4678.5,
+        4619.6
+      ],
+      "median_ms": 4678.5,
+      "spread_ms": [
+        4619.6,
+        5282.0
+      ]
+    }
+  ]
+}

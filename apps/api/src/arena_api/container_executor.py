@@ -262,10 +262,21 @@ def run_container_repetition(
     }
 
 
+DEFAULT_BACKEND = "oci"
+
+
 def selected_backend() -> str:
-    """Çözümlenen backend: env değeri (bilinmiyorsa dürüst ``venv``)."""
-    raw = (os.environ.get(BACKEND_ENV) or "venv").strip().lower()
-    return raw if raw in BACKEND_VALUES else "venv"
+    """Çözümlenen backend: env değeri (bilinmiyorsa dengeli ``DEFAULT_BACKEND``).
+
+    2026-12-03 kararı (ADR-0004 ek bölümü): varsayılan ``oci`` — 9 Python
+    framework imajı yerelde hazır ve yerel registry'de push'lu; ölçüm koşum
+    gecikmesi cezası göstermedi (medyan venv ~17s vs oci ~4.7s, tek makine
+    göstergelik). Docker/imaj yoksa koşum SAHTE ``sdk-oci`` OLMADAN dürüst
+    gerekçeyle venv yoluyla devam eder — bu yüzden varsayılanın çevirisi
+    güvenlidir. ``venv`` isteyen ARENA_SDK_BACKEND=venv ile sabitleyebilir.
+    """
+    raw = (os.environ.get(BACKEND_ENV) or DEFAULT_BACKEND).strip().lower()
+    return raw if raw in BACKEND_VALUES else DEFAULT_BACKEND
 
 
 def _stderr_last(text: str) -> str:

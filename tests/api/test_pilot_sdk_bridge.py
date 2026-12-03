@@ -24,8 +24,14 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture(autouse=True)
 def _sdk_on(monkeypatch: pytest.MonkeyPatch):
-    """Bu modülde SDK yolu bilinçli olarak AÇIK (gerçek entegrasyon testi)."""
+    """Bu modülde SDK yolu bilinçli olarak AÇIK ve VENV backend sabit.
+
+    2026-12-03'te varsayılan backend OCI oldu; bu dosya VENV köprü yolunun
+    kanıtıdır — varsayılanın çevrilmesi bu kanıtı değiştirmemesi için backend
+    burada açıkça sabitlenir (konteyner yolu tests/oci'da ayrıca kanıtlanır).
+    """
     monkeypatch.setenv("ARENA_SDK_EXECUTION", "on")
+    monkeypatch.setenv("ARENA_SDK_BACKEND", "venv")
 
 
 def test_wants_sdk_gating() -> None:

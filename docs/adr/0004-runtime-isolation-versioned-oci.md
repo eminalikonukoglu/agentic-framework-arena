@@ -51,8 +51,9 @@ Each framework is packaged as a separate OCI (Docker) container image. Images ar
 ## Türkçe
 
 ## Durum
-Accepted — İLK GERÇEK prototip tamamlandı ve ÜRETİM YOLU AÇILDI (2026-12-02,
-ikinci güncelleme). Mevcut durum:
+Accepted - İLK GERÇEK prototip tamamlandı ve ÜRETİM YOLU AÇILDI (2026-12-02;
+2026-12-03 üçüncü güncelleme: katalog 9/10, gerçek registry digest'leri,
+varsayılan backend kararı). Mevcut durum:
 
 1. **İki imaj gerçekten üretilir ve koşar:** `docker/worker-langgraph.Dockerfile`
    (langgraph==1.0.5) ve `docker/worker-adk.Dockerfile` (google-adk==1.20.0);
@@ -80,11 +81,37 @@ ikinci güncelleme). Mevcut durum:
    4 ayrı OS process'inin 8 işi çift kiralamadan tamamladığını kalıcı
    PostgreSQL'de kanıtlar.
 
-Dürüst kalan boşluk: kalan 8 runtime'ın SDK köprüsü (dolayısıyla imajları) yok;
-imajlar henüz kayıt defterine push edilmedi — `manifest.yaml` `image_digest`
-boş kalır ve SBOM kaydı SPDX/CycloneDX şemasında değildir (minimal
-doğrulanabilir envanter). Bu boşluklar üründe "tam izolasyon" iddiası olarak
-ASLA beyan edilmez.
+**Üçüncü güncelleme (2026-12-03) — katalog tam duruma geldi:**
+
+5. **9/10 framework gerçek SDK orkestrasyonu + izole imaj:** crewai, agno,
+   llama-agents (llama-index-workflows), microsoft-af, openai-agents,
+   pydantic-ai ve smolagents kendi İZOLE köprü venv'lerinde
+   (`benchmarks/bridges/<fw>`, framework başına uv.lock) GERÇEK SDK
+   orkestrasyonuyla koşar; her biri için imaj üretildi. 9 imajın tamamı
+   gerçek bir yerel OCI registry'ye (arena-registry, 127.0.0.1:5555) push
+   edildi ve `manifest.yaml` `image_digest` alanları ARTIK GERÇEK push
+   digest'lerini taşır; `lockfile_sha256` bridge venv lock'unun hash'idir.
+   mastra (TypeScript) dürüst kapsam dışıdır — uydurulmaz.
+6. **Ölçüm (göstergelik):** tek makinede langgraph × 3 tekrar, mock
+   sağlayıcı: venv backend medyan ~17.3 sn (yayılım 15.8–38.3), OCI backend
+   medyan ~4.7 sn (4.6–5.3). Elma-armut notu: venv Python 3.14, konteyner
+   Python 3.12. Karar girdisi olarak kaydedildi
+   (`artifacts/oci/backend_overhead.json`); benchmark İDDİASI DEĞİLDİR.
+7. **Varsayılan backend kararı: `oci` (çevrildi).** Gerekçe: 9 imaj yerelde
+   hazır + push'lu, izolasyon bayrakları testlerle kanıtlı, koşum gecikmesi
+   cezası ölçülmedi. Güvenlik: Docker/imaj yoksa koşum SAHTE `sdk-oci`
+   OLMADAN dürüst gerekçeyle venv'e düşer — varsayılanın çevrilmesi bu
+   mekanizma sayesinde güvenlidir (`test_default_backend_attempts_container_
+   and_falls_back_honestly`). `venv` isteyen `ARENA_SDK_BACKEND=venv` der.
+   Kuyruk modu (`ARENA_EXPERIMENT_SCHEDULER=queue`) ise hâlâ opt-in kalır:
+   tam mod PostgreSQL gerektirir, varsayılan geçiş PG'yi paketleme kararıyla
+   birlikte yapılır (ADR-0012).
+
+Dürüst kalan boşluklar: mastra SDK köprüsü yok (TS); registry hâlâ YERELDİR
+(kimlik doğrulamalı dış registry + CI push ayrı iş); SBOM kaydı
+SPDX/CycloneDX şemasında değildir; capability değerleri `declared` (SDK
+entegrasyonu orkestrasyonu kanıtlar, yetenek beyanlarının platform
+doğrulamasını değil).
 
 ## Bağlam
 Farklı Python paketleri (örn. LangGraph ve CrewAI) bağımlılık çakışması yaşar ve çalıştırılan aday kodlarının sisteme zarar vermemesi gerekir.

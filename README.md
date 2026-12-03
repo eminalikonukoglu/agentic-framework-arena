@@ -228,26 +228,34 @@ single editable root install. `run_system.bat` sets the same value for you.
 Other useful commands: `make lint` (ruff + mypy), `make format`, `make contracts`
 (validates the JSON Schemas; Py/TS code generation is not implemented yet).
 
-## Isolated worker images (ADR-0004 prototype)
+## Isolated worker images (ADR-0004)
 
-The langgraph and google-adk workers can run inside isolated OCI images, built
-user-level with Docker (no admin required):
+Nine of the ten framework workers run inside isolated OCI images, built
+user-level with Docker (no admin required), and are pushed to a **local OCI
+registry** (`arena-registry`, `127.0.0.1:5555`, registry:2) — the manifests'
+`image_digest` fields carry the real pushed digests and `lockfile_sha256` pins
+each bridge venv lockfile. mastra (TypeScript) is honestly out of scope.
 
 ```powershell
-powershell -File scripts/build_worker_image.ps1   # builds both images
+powershell -File scripts/build_worker_image.ps1   # builds all 9 images
 python scripts/record_image_sbom.py               # writes artifacts/oci/*.sbom.json
 python -m pytest tests/oci -q                     # isolation + e2e proofs (honest skips)
 ```
 
-By default experiments keep running workers in the pinned pilot venv
-(`execution_mode: "sdk"`). Set `ARENA_SDK_BACKEND=oci` to execute them inside
-the isolated image instead — the run record then honestly reports
-`execution_mode: "sdk-oci"` (image id + isolation flags included). Isolated
-containers have **no network**, so model calls are honestly labeled
-`usage_source: mock`; when Docker or the image is unavailable the run falls
-back to the venv path with a note and is never mislabeled as `sdk-oci`.
-Honest scope: two of ten frameworks have images; registry push, SBOM schema
-compliance and the remaining eight frameworks are future work.
+**Since 2026-12-03 the default backend is `oci`**: runs execute inside the
+isolated image and the run record reports `execution_mode: "sdk-oci"` (image
+id + isolation flags included). Isolated containers have **no network**, so
+model calls are honestly labeled `usage_source: mock`; when Docker or the
+image is unavailable the run falls back to the venv path with a note and is
+never mislabeled as `sdk-oci` (that fallback is what makes the default safe —
+`tests/api/test_container_executor.py`). Set `ARENA_SDK_BACKEND=venv` to keep
+runs in the pinned pilot venv (`execution_mode: "sdk"`) instead. An indicative
+measurement (`artifacts/oci/backend_overhead.json`, single machine, langgraph
+× 3, mock provider) showed no wall-time penalty for the container path
+(median ~4.7 s vs ~17.3 s for venv) — this is a decision input, not a
+benchmark claim. Honest scope: the registry is still local (an authenticated
+remote registry + CI push is separate work) and SBOM records are honest pip
+inventories, not SPDX/CycloneDX documents.
 
 ## Framework catalog
 

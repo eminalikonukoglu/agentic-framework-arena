@@ -214,7 +214,12 @@ def campaign(task_ids: list[str], repetitions: int, live: bool) -> dict[str, Any
     if live and not (os.getenv("ARENA_PROVIDER_API_KEY", "").strip() and provider_model):
         raise PilotInputError("Live mode requires a provider key and an explicit model.")  # noqa: TRY003
     model_id = get_gateway().model_id if live else "scripted-fixture-model"
-    preload_sdks()
+    # Pilot venv'i YALNIZ kendi FRAMEWORKS'ünü ısıtır (9-adaptör modülünde
+    # framework'süz preload tüm SDK'ları isterdi — pilot venv'te olmayanlar
+    # ModuleNotFoundError ile pilotu düşürürdü; framework filtresi dürüst
+    # kapsamdır).
+    for _fw in FRAMEWORKS:
+        preload_sdks(_fw)
     campaign_id = generate_id("exp")
     commit, dirty = _revision()
     runs = [
