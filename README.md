@@ -230,14 +230,19 @@ Other useful commands: `make lint` (ruff + mypy), `make format`, `make contracts
 
 ## Isolated worker images (ADR-0004)
 
-Nine of the ten framework workers run inside isolated OCI images, built
-user-level with Docker (no admin required), and are pushed to a **local OCI
-registry** (`arena-registry`, `127.0.0.1:5555`, registry:2) — the manifests'
+All ten framework workers run inside isolated OCI images, built user-level
+with Docker (no admin required), and are pushed to a **local OCI registry**
+(`arena-registry`, `127.0.0.1:5555`, registry:2) — the manifests'
 `image_digest` fields carry the real pushed digests and `lockfile_sha256` pins
-each bridge venv lockfile. mastra (TypeScript) is honestly out of scope.
+each bridge lockfile (`uv.lock` for the nine Python venv bridges,
+`package-lock.json` for the mastra Node bridge). mastra (TypeScript) runs
+through its own Node bridge (`benchmarks/bridges/mastra/node_bridge.mjs`),
+which speaks the same stdin-JSON → JSONL protocol as the Python bridges; its
+image installs the pinned `@mastra/core` with `npm ci` against the committed
+lockfile (no lockless fallback).
 
 ```powershell
-powershell -File scripts/build_worker_image.ps1   # builds all 9 images
+powershell -File scripts/build_worker_image.ps1   # builds all 10 images
 python scripts/record_image_sbom.py               # writes artifacts/oci/*.sbom.json
 python -m pytest tests/oci -q                     # isolation + e2e proofs (honest skips)
 ```
@@ -254,8 +259,8 @@ measurement (`artifacts/oci/backend_overhead.json`, single machine, langgraph
 × 3, mock provider) showed no wall-time penalty for the container path
 (median ~4.7 s vs ~17.3 s for venv) — this is a decision input, not a
 benchmark claim. Honest scope: the registry is still local (an authenticated
-remote registry + CI push is separate work) and SBOM records are honest pip
-inventories, not SPDX/CycloneDX documents.
+remote registry + CI push is separate work) and SBOM records are honest
+pip/npm inventories, not SPDX/CycloneDX documents.
 
 ## Framework catalog
 

@@ -1,19 +1,30 @@
 id: mastra
 upstream: https://github.com/mastra-ai/mastra
 runtime: typescript
+# npm'de doğrulandı (registry.npmjs.org): paket adı "@mastra/core" (scoped);
+# engines node>=22.13.0 — Node 24 köprü ortamıyla uyumlu.
 package: "@mastra/core"
-release_version: "1.86.0"
-# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
-# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
-image_digest: ""
-lockfile_sha256: ""
-docs_revision: "v1.86.0"
+# [5-02] pin dürüstlük düzeltmesi (2026-12-03): 1.86.0 npm'de gerçek bir yayın
+# olsa da köprü npm lock'u (@mastra/core 1.87.0, exact pin) GERÇEKTEN 1.87.0
+# koşuyor — beyan ile ölçülen aynı şeye işaret etmelidir.
+release_version: "1.87.0"
+# ADR-0004 kapsamındaki OCI paketi: 2026-12-03'te kullanıcı düzeyinde üretildi
+# ve YEREL registry'ye (arena-registry, 127.0.0.1:5555) push edildi — digest
+# gerçek manifest özetidir. Lockfile: köprünün npm lock'u
+# (benchmarks/bridges/mastra/package-lock.json).
+image_digest: "sha256:912b0f5766534b7998d8ef1db83a4f2038dd59094dd3d48502169c6292bce856"
+lockfile_sha256: "1f36c434c5798fbc1f0348fa2fdbec5b0ea73e69215e4bc7e62ad836c0dfbdfa"
+docs_revision: "v1.87.0"
 worker_protocol: 1
-# REV-3 D3 (dürüst konumlandırma): koşular gerçek framework SDK'sı ile değil,
-# yerleşik referans işçi simülasyonuyla yürütülür; capability değerleri upstream
-# dokümanından beyan edilir (declared), platformda doğrulanmamıştır (ADR-004 kapsamı).
-simulation: reference-worker
-implementation: embedded-sim
+# REV-3 D3 (dürüst konumlandırma, 2026-12-03): mastra artık KENDİ Node köprüsü
+# (benchmarks/bridges/mastra/node_bridge.mjs) üzerinden GERÇEK mastra Workflow
+# orkestrasyonu (createWorkflow/createStep) ile koşuyor; kanıt: parite testleri
+# (Python köprüsüyle bayt düzeyi çıktı eşliği, tüm public fixture'lar) +
+# tests/api/test_pilot_sdk_bridge.py mastra paramı. Capability değerleri yine
+# declared: SDK entegrasyonu orkestrasyonu kanıtlar, beyanları platformda
+# doğrulamaz.
+simulation: sdk-integration
+implementation: native-worker
 capabilities:
   tool_calling: declared
   streaming: declared

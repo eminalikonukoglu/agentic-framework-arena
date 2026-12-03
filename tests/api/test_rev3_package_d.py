@@ -87,6 +87,11 @@ def test_all_manifests_declare_simulation_not_verification():
         "openai-agents",
         "pydantic-ai",
         "smolagents",
+        # mastra: tek TypeScript/Node framework — Node köprüsü
+        # (benchmarks/bridges/mastra/node_bridge.mjs) gerçek mastra Workflow
+        # orkestrasyonuyla koşar (createWorkflow/createStep; parite testleri
+        # Python köprüsüyle bayt düzeyi çıktı eşliğini sabitler).
+        "mastra",
     }
     for framework_id in runner.DEFAULT_FRAMEWORKS:
         manifest = runner.load_manifest(framework_id)

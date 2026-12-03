@@ -1,0 +1,42 @@
+{
+  "framework": "mastra",
+  "image": "arena-worker-mastra:local",
+  "image_id": "sha256:912b0f5766534b7998d8ef1db83a4f2038dd59094dd3d48502169c6292bce856",
+  "image_created": "2026-12-03T12:09:52.436256271Z",
+  "python": null,
+  "node": "v24.23.0",
+  "generated_at": "2026-12-03T12:10:48.076622+00:00",
+  "inventory_method": "npm ls --depth=0 --json (imaj içinde koştu)",
+  "inventory_source": "npm ls --depth=0 --json",
+  "package_count": 4,
+  "packages": [
+    {
+      "name": "@mastra/core",
+      "version": "1.87.0"
+    },
+    {
+      "name": "ai",
+      "version": "5.0.295"
+    },
+    {
+      "name": "js-tiktoken",
+      "version": "1.0.21"
+    },
+    {
+      "name": "zod",
+      "version": "3.25.76"
+    }
+  ],
+  "pinned_expectation": {
+    "package": "@mastra/core",
+    "version": "1.87.0"
+  },
+  "pinned_spec_source": "benchmarks/bridges/mastra/package.json dependencies['@mastra/core'] (canlı okundu)",
+  "pinned_match": true,
+  "honest_notes": [
+    "image_id yerel config özetidir; registry digest'i değildir",
+    "SBOM şeması SPDX/CycloneDX değildir — minimal doğrulanabilir envanter",
+    "npm ls --depth=0 yalnız kök manifestin DOĞRUDAN bağımlılıklarını sayar; pip list'in 'tüm kurulu paketler' kapsamıyla birebir eş anlamlı değildir — package_count iki kaynak arasında karşılaştırma amaçlı DEĞİLDİR",
+    "pin karşılaştırması: package.json'daki aralık (^/~/tam) kurulu sürüme küçük semver alt kümesiyle doğrulanır; npm'in kendi 'invalid' işareti de uyumsuzluğu bağımsız olarak işaretler"
+  ]
+}

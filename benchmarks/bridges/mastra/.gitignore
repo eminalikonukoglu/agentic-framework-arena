@@ -1,0 +1,11 @@
+# mastra köprüsü (TypeScript/Node.js) — bu dizine özgü ignore kuralları.
+#
+# Kök .gitignore node_modules/ hariç tutar (pnpm workspace deposu); mastra
+# köprüsü npm tabanlıdır ve bağımlılıkları node_modules altına kurulur —
+# aynı kural burada da geçerlidir (KOMİTLENMEZ).
+node_modules/
+
+# Kök .gitignore package-lock.json'u da hariç tutar (repo pnpm workspace'idir);
+# ancak bu köprü B ajanının SBOM "pinned_match" doğrulaması için PİNLENMİŞ
+# npm lockfile'ı KOMİTLENMİŞ taşır (uv.lock muadili) — bu dizinde yeniden dahil edilir.
+!package-lock.json

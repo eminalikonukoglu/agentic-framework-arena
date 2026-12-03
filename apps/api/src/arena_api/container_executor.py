@@ -35,6 +35,10 @@ IMAGES: dict[str, str] = {
     "openai-agents": "arena-worker-openai-agents:local",
     "pydantic-ai": "arena-worker-pydantic-ai:local",
     "smolagents": "arena-worker-smolagents:local",
+    # mastra (Node.js): etiket sözleşmede sabit; imaj scripts/build_worker_image.ps1
+    # + docker/worker-mastra.Dockerfile ile üretilir. Yerelde build edilmemişken
+    # environment_ready() dürüstçe "izole imaj yerelde yok" der (sahte koşum yok).
+    "mastra": "arena-worker-mastra:local",
 }
 
 BACKEND_ENV = "ARENA_SDK_BACKEND"
@@ -274,6 +278,8 @@ def selected_backend() -> str:
     göstergelik). Docker/imaj yoksa koşum SAHTE ``sdk-oci`` OLMADAN dürüst
     gerekçeyle venv yoluyla devam eder — bu yüzden varsayılanın çevirisi
     güvenlidir. ``venv`` isteyen ARENA_SDK_BACKEND=venv ile sabitleyebilir.
+    (mastra imajı henüz üretilmedi; o framework için de aynı dürüst düşüş
+    mekanizması geçerlidir.)
     """
     raw = (os.environ.get(BACKEND_ENV) or DEFAULT_BACKEND).strip().lower()
     return raw if raw in BACKEND_VALUES else DEFAULT_BACKEND

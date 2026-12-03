@@ -1,4 +1,7 @@
-# ADR-0004 prototip: izole worker imajlarını üretir (9 Python framework'ü).
+# ADR-0004 prototip: izole worker imajlarını üretir (10 framework: 9 Python
+# + mastra Node.js). NOT: mastra imajı benchmarks/bridges/mastra altındaki
+# package.json + package-lock.json ister (npm ci kilitli kurulum yapar;
+# lock yoksa build bilinçli olarak başarısız olur — npm install fallback yok).
 # Kullanım: powershell -File scripts/build_worker_image.ps1
 # Sonrasında izole koşum testi: pytest tests/oci
 $images = @(
@@ -10,7 +13,8 @@ $images = @(
     @{ Dockerfile = "docker/worker-microsoft-af.Dockerfile";  Tag = "arena-worker-microsoft-af:local" },
     @{ Dockerfile = "docker/worker-openai-agents.Dockerfile"; Tag = "arena-worker-openai-agents:local" },
     @{ Dockerfile = "docker/worker-pydantic-ai.Dockerfile";   Tag = "arena-worker-pydantic-ai:local" },
-    @{ Dockerfile = "docker/worker-smolagents.Dockerfile";    Tag = "arena-worker-smolagents:local" }
+    @{ Dockerfile = "docker/worker-smolagents.Dockerfile";    Tag = "arena-worker-smolagents:local" },
+    @{ Dockerfile = "docker/worker-mastra.Dockerfile";        Tag = "arena-worker-mastra:local" }
 )
 $failed = $false
 foreach ($image in $images) {

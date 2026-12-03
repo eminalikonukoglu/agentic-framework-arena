@@ -28,7 +28,7 @@ EXPECTED_PINS = {
     "agno": "3.2.1",
     "pydantic-ai": "2.77.0",
     "smolagents": "1.26.0",
-    "mastra": "1.86.0",
+    "mastra": "1.87.0",
     "microsoft-af": "1.26.0",
     "llama-agents": "2.26.1",
 }

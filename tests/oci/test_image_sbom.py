@@ -1,7 +1,8 @@
 """ADR-0004: SBOM/manifest kayıtlarının doğrulanması.
 
-``scripts/record_image_sbom.py`` imaj İÇİNDE koşan ``pip list`` çıktısını
-kaydeder; bu test kaydın DÜRÜST ve GÜNCEL olduğunu doğrular:
+``scripts/record_image_sbom.py`` imaj İÇİNDE koşan paket envanterini
+kaydeder (Python imajları ``pip list``, mastra Node imajı ``npm ls --depth=0
+--json``); bu test kaydın DÜRÜST ve GÜNCEL olduğunu doğrular:
 
 - kayıt varsa ``image_id`` canlı ``docker image inspect`` ile aynıdır,
 - ``pinned_match`` True'dur (pinli SDK imajda gerçekten kurulu),
@@ -70,4 +71,14 @@ def test_sbom_record_is_fresh_and_honest(
         for pkg in doc["packages"]
     }
     assert versions.get(package) == version, versions.get(package)
-    assert doc["inventory_method"].startswith("pip list"), doc["inventory_method"]
+    # Envanter kaynağı sözleşmesi (opsiyonel alan; eski kod pip varsayar):
+    # Python imajlarında pip, mastra Node imajında npm ZORUNLU beyan edilir.
+    if framework == "mastra":
+        assert doc.get("inventory_source") == "npm ls --depth=0 --json", (
+            doc.get("inventory_source")
+        )
+    else:
+        assert doc["inventory_method"].startswith("pip list"), doc["inventory_method"]
+        # Eski pip kayıtlarında alan YOKTUR (pip varsayımı geçerli kalır);
+        # varsa değeri pip envanteri olmalı.
+        assert doc.get("inventory_source", "pip list --format=json") == "pip list --format=json"

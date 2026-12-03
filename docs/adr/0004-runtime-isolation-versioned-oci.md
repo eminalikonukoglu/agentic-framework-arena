@@ -1,40 +1,51 @@
 # ADR 0004: Runtime isolation and versioned OCI manifests
 
 ## Status
-Accepted — first REAL prototype landed and the PRODUCTION PATH is open
-(updated 2026-12-02, second revision). Current state:
+Accepted — the PRODUCTION PATH is open and the catalog is COMPLETE: all ten
+frameworks run real SDK orchestration inside isolated images (fourth
+revision, 2026-12-03; the Türkçe section below carries the detailed numbered
+history, including the first prototype and the third revision's
+default-backend decision). Current state:
 
-1. **Two images are really built and run:** `docker/worker-langgraph.Dockerfile`
-   (langgraph==1.0.5) and `docker/worker-adk.Dockerfile` (google-adk==1.20.0);
-   `scripts/build_worker_image.ps1` builds both. The isolation tests
-   (`tests/oci/test_worker_image.py`, parametrized over both images,
-   honest-skip without Docker/image) execute each worker with
-   `--network none`, a read-only root filesystem, non-root user (65534),
-   `--cap-drop ALL` and `no-new-privileges`, and verify the JSONL event stream
-   + `sdk_run_summary` (a single-SDK image reports ONLY its own pinned
-   version; honest `usage_source: mock` while offline).
-2. **The main app can now actually schedule workers into containers:** with
-   `ARENA_SDK_BACKEND=oci`, `sdk_executor.run_sdk_repetition` executes the run
-   inside the isolated image (`container_executor.py`); the run record carries
+1. **Ten images are really built and pushed:** `docker/worker-*.Dockerfile` —
+   nine Python frameworks with pinned real SDKs plus
+   `docker/worker-mastra.Dockerfile` (TypeScript: a Node bridge installed
+   with `npm ci` against the committed `package-lock.json`, no lockless
+   fallback). `scripts/build_worker_image.ps1` builds all ten; every image is
+   pushed to the local registry (`arena-registry`, 127.0.0.1:5555) and
+   `manifest.yaml` `image_digest` fields carry the real push digests.
+2. **Isolation is tested, not claimed:** `tests/oci/test_worker_image.py`
+   (parametrized over all ten images, honest-skip without Docker/image)
+   executes each worker with `--network none`, a read-only root filesystem,
+   non-root user (65534), `--cap-drop ALL` and `no-new-privileges`, and
+   verifies the JSONL event stream + `sdk_run_summary` (a single-SDK image
+   reports ONLY its own pinned version; honest `usage_source: mock` while
+   offline).
+3. **The main app schedules workers into containers BY DEFAULT:** with
+   `ARENA_SDK_BACKEND=oci` (default since 2026-12-03),
+   `sdk_executor.run_sdk_repetition` executes the run inside the isolated
+   image (`container_executor.py`); the run record carries
    `execution_mode: "sdk-oci"` with the image id and isolation note in its
-   `sdk` field. When Docker/the image is unavailable the run is NEVER faked as
-   OCI — it falls back to the (real) venv SDK path with an honest note, or
-   honestly reports unavailable. Default venv path unchanged — OCI is opt-in.
-   End-to-end proof: `tests/oci/test_container_executor_e2e.py`
-   (API → runner → container).
-3. **SBOM/manifest records:** `scripts/record_image_sbom.py` writes the
-   in-image `pip list` inventory plus the image id to
-   `artifacts/oci/*.sbom.json`; `tests/oci/test_image_sbom.py` verifies the
-   record matches the live image and the pinned SDK is really installed.
-4. **Multi-process proof (queue side):** `test_postgres_queue_multiprocess.py`
+   `sdk` field. When Docker/the image is unavailable the run is NEVER faked
+   as OCI — it falls back to the (real) venv SDK path with an honest note, or
+   honestly reports unavailable. End-to-end proof:
+   `tests/oci/test_container_executor_e2e.py` (API → runner → container).
+4. **SBOM/manifest records:** `scripts/record_image_sbom.py` writes the
+   in-image package inventory — `pip list` for the Python images,
+   `npm ls --depth=0 --json` for mastra (the record's `inventory_source`
+   states which) — plus the image id to `artifacts/oci/*.sbom.json`;
+   `tests/oci/test_image_sbom.py` verifies the record matches the live image
+   and the pinned SDK is really installed.
+5. **Multi-process proof (queue side):** `test_postgres_queue_multiprocess.py`
    proves 4 separate OS processes lease and complete 8 jobs with zero
    double-leases in persistent PostgreSQL.
 
-Honest remaining gap: the remaining eight runtimes have no SDK bridge (and
-therefore no images); images are not pushed to a registry yet — `manifest.yaml`
-`image_digest` stays empty, and the SBOM record is not SPDX/CycloneDX-schema
-(it is a minimal verifiable inventory). None of these gaps is ever claimed as
-"full isolation" in the product.
+Honest remaining gap: the registry is still LOCAL (an authenticated remote
+registry + CI push is separate work); the SBOM record is not
+SPDX/CycloneDX-schema (it is a minimal verifiable inventory); capability
+values are `declared` (SDK integration proves the orchestration, not
+platform-side verification of the capability claims). None of these gaps is
+ever claimed as "full isolation" in the product.
 
 ## Context
 Different Python packages (e.g. LangGraph and CrewAI) have dependency conflicts, and the executed candidate code must be prevented from harming the system.
@@ -52,8 +63,9 @@ Each framework is packaged as a separate OCI (Docker) container image. Images ar
 
 ## Durum
 Accepted - İLK GERÇEK prototip tamamlandı ve ÜRETİM YOLU AÇILDI (2026-12-02;
-2026-12-03 üçüncü güncelleme: katalog 9/10, gerçek registry digest'leri,
-varsayılan backend kararı). Mevcut durum:
+2026-12-03 üçüncü güncelleme: gerçek registry digest'leri, varsayılan backend
+kararı; dördüncü güncelleme: katalog 10/10 — mastra Node köprüsü). Mevcut
+durum:
 
 1. **İki imaj gerçekten üretilir ve koşar:** `docker/worker-langgraph.Dockerfile`
    (langgraph==1.0.5) ve `docker/worker-adk.Dockerfile` (google-adk==1.20.0);
@@ -90,8 +102,9 @@ varsayılan backend kararı). Mevcut durum:
    orkestrasyonuyla koşar; her biri için imaj üretildi. 9 imajın tamamı
    gerçek bir yerel OCI registry'ye (arena-registry, 127.0.0.1:5555) push
    edildi ve `manifest.yaml` `image_digest` alanları ARTIK GERÇEK push
-   digest'lerini taşır; `lockfile_sha256` bridge venv lock'unun hash'idir.
-   mastra (TypeScript) dürüst kapsam dışıdır — uydurulmaz.
+   digest'lerini taşır; `lockfile_sha256` her framework'ün kendi köprü
+   lockfile'ının hash'idir. mastra (TypeScript) Dördüncü güncellemeyle
+   (aşağıda) KENDİ Node köprüsüyle eklendi — katalog 10/10'a tamamlandı.
 6. **Ölçüm (göstergelik):** tek makinede langgraph × 3 tekrar, mock
    sağlayıcı: venv backend medyan ~17.3 sn (yayılım 15.8–38.3), OCI backend
    medyan ~4.7 sn (4.6–5.3). Elma-armut notu: venv Python 3.14, konteyner
@@ -107,11 +120,40 @@ varsayılan backend kararı). Mevcut durum:
    tam mod PostgreSQL gerektirir, varsayılan geçiş PG'yi paketleme kararıyla
    birlikte yapılır (ADR-0012).
 
-Dürüst kalan boşluklar: mastra SDK köprüsü yok (TS); registry hâlâ YERELDİR
-(kimlik doğrulamalı dış registry + CI push ayrı iş); SBOM kaydı
-SPDX/CycloneDX şemasında değildir; capability değerleri `declared` (SDK
-entegrasyonu orkestrasyonu kanıtlar, yetenek beyanlarının platform
-doğrulamasını değil).
+**Dördüncü güncelleme (2026-12-03) — 10/10: mastra (TypeScript) köprüsü:**
+
+8. **mastra Node köprüsü (gerçek SDK orkestrasyonu):**
+   `benchmarks/bridges/mastra/node_bridge.mjs` stdin'e tek satır JSON görev
+   alır, stdout'a JSONL olay akışı + `sdk_run_summary` yazar — Python
+   köprüleriyle BİREBİR protokol. Orkestrasyon GERÇEK mastra Workflow'dur
+   (`createWorkflow`/`createStep`; adımlar `read_documents` →
+   `identify_conflicts` → `generate_report`); model mock'tur (`ai@5.0.295
+   MockLanguageModelV2`, ağ yok, dürüst `usage_source: mock`). Tüm public
+   fixture'larda (`doc-review` + `doc-review-logistics`) Node çıktısı Python
+   köprüsüyle bayt düzeyinde eşittir — token sayıları dahil (js-tiktoken
+   `o200k_base` ≡ Python tiktoken). Sürüm dürüstlüğü: `@mastra/core` 1.87.0
+   exact pin (npm latest; 1.86.0 npm'de gerçek bir yayın olsa da köprü
+   1.87.0 koşuyor — beyan ölçülene çekildi, manifest
+   `release_version: "1.87.0"`).
+9. **İmaj + registry + SBOM:** `docker/worker-mastra.Dockerfile`
+   (node:24-slim; `npm ci` — lock'suz fallback YOK, lock senkron değilse
+   build bilinçli olarak başarısız; non-root 65534, `HOME=/tmp`,
+   `MASTRA_TELEMETRY_DISABLED=1`) yerel registry'ye push edildi; manifest
+   `image_digest` GERÇEK push digest'idir, `lockfile_sha256` npm
+   `package-lock.json` sha256'sıdır. SBOM envanteri npm-temellidir
+   (`inventory_source: "npm ls --depth=0 --json"`, `pinned_match: true`);
+   izolasyon testleri (`tests/oci/test_worker_image.py`) artık 10 imaja
+   parametrik.
+10. **Kanıt:** `tests/api/test_pilot_sdk_bridge.py` 14 case (mastra dahil;
+    Node ortamı yoksa dürüst skip); `tests/oci` 10 imaj smoke + e2e + SBOM;
+    10/10 gerçek SDK koşum demosu `artifacts/oci/all_ten_demo.json` (her
+    framework `execution_mode: sdk`, `conflict_count: 2`, kendi sürümü —
+    mastra 1.87.0).
+
+Dürüst kalan boşluklar: registry hâlâ YERELDİR (kimlik doğrulamalı dış
+registry + CI push ayrı iş); SBOM kaydı SPDX/CycloneDX şemasında değildir;
+capability değerleri `declared` (SDK entegrasyonu orkestrasyonu kanıtlar,
+yetenek beyanlarının platform doğrulamasını değil).
 
 ## Bağlam
 Farklı Python paketleri (örn. LangGraph ve CrewAI) bağımlılık çakışması yaşar ve çalıştırılan aday kodlarının sisteme zarar vermemesi gerekir.

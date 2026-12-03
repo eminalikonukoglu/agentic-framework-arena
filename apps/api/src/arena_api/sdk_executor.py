@@ -31,7 +31,9 @@ _BRIDGE_PACKAGE = "benchmarks.pilot.sdk_bridge"
 # B kapanışı + genişletme: 9 Python framework'ü GERÇEK SDK orkestrasyonuyla
 # koşar (langgraph/google-adk pilot venv'inde; diğer 7'si KENDİ izole köprü
 # venv'inde — benchmarks/bridges/<fw>). mastra TypeScript'tir: Python köprüsüne
-# katılamaz, dürüst kapsam dışıdır (manifest simulation değeri değişmez).
+# katılamaz ama AYNI protokol sözleşmesiyle (stdin JSON → JSONL) Node
+# yorumlayıcısıyla koşar (benchmarks/bridges/mastra/node_bridge.mjs);
+# probe'u da node'dur (aşağıda ayrı dal).
 _SUPPORTED_FRAMEWORKS = (
     "langgraph",
     "google-adk",
@@ -42,6 +44,7 @@ _SUPPORTED_FRAMEWORKS = (
     "openai-agents",
     "pydantic-ai",
     "smolagents",
+    "mastra",
 )
 
 # Süreç ömrü boyunca probe sonucu önbelleği (SDK import'u pahalıdır) —
@@ -85,15 +88,49 @@ def _child_env(run_id: str) -> dict[str, str]:
 def probe(framework_id: str = "langgraph") -> dict[str, Any] | None:
     """Framework'in KENDİ SDK ortamı kullanılabilir mi? (bir kez, sonra önbellek).
 
-    Pilot framework'leri pilot venv'de, diğer yedi framework kendi izole köprü
-    venv'inde probe edilir: import başarısızsa ortam YOK demektir — sahte
-    geçiş üretilmez, koşum dürüstçe referans yoluna düşer. Varsayılan argüman
-    (langgraph) eski çağrı biçimiyle uyumluluğu korur.
+    Pilot framework'leri pilot venv'de, diğer yedi Python framework kendi izole
+    köprü venv'inde, mastra ise Node ortamında (``@mastra/core`` import denemesi,
+    cwd = benchmarks/bridges/mastra) probe edilir: import başarısızsa ortam YOK
+    demektir — sahte geçiş üretilmez, koşum dürüstçe referans yoluna düşer.
+    Varsayılan argüman (langgraph) eski çağrı biçimiyle uyumluluğu korur.
     """
     with _PROBE_LOCK:
         if framework_id in _PROBE_DONE:
             return _PROBE_CACHE.get(framework_id)
         _PROBE_DONE.add(framework_id)
+        if framework_id == "mastra":
+            # mastra (Node.js) probe'u: aşağıdaki dosya-yolu/venv import deseni
+            # Python içindir; burada @mastra/core gerçekten import edilebiliyor
+            # mu diye node'a sorulur (JSON import attribute'u sürümü verir).
+            # node yok, köprü betiği yok, node_modules kurulmamış ya da cwd
+            # yoksa sonuç DÜRÜST None'dur → testler dürüstçe skip eder.
+            command = common.bridge_node_command()
+            if command is None:
+                _PROBE_CACHE[framework_id] = {}
+                return None
+            probe_code = (
+                "await import('@mastra/core/package.json',"
+                " { with: { type: 'json' } })"
+                ".then((m) => console.log(m.default.version))"
+            )
+            try:
+                completed = subprocess.run(  # noqa: S603 — sabit argümanlar, PATH node'u
+                    [command[0], "--input-type=module", "-e", probe_code],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=300,
+                    cwd=str(REPO_ROOT / "benchmarks" / "bridges" / "mastra"),
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                _PROBE_CACHE[framework_id] = {}
+                return None
+            if completed.returncode == 0 and (completed.stdout or "").strip():
+                _PROBE_CACHE[framework_id] = {"node": command[0]}
+            else:
+                _PROBE_CACHE[framework_id] = {}
+            return _PROBE_CACHE[framework_id]
         python = common.bridge_python(framework_id)
         if python is None:
             _PROBE_CACHE[framework_id] = {}
@@ -206,6 +243,25 @@ def run_sdk_repetition(
     )
 
 
+def _venv_bridge_argv(framework_id: str, environment: dict[str, Any]) -> list[str] | None:
+    """Venv-yolu köprü argv'si: mastra → node betiği; diğerleri → venv python -m.
+
+    None = köprü kurulamadı (mastra: node yok ya da node_bridge.mjs üretimsiz) —
+    çağıran dürüstçe ``unavailable`` döner.
+    """
+    if framework_id == "mastra":
+        # mastra (Node.js): yorumlayıcı node, giriş .mjs betiği (Python -m modülü
+        # değil); CLI semantiği aynı: stdin'e görev JSON'u, stdout'a JSONL akışı.
+        return common.bridge_node_command()
+    return [
+        str(Path(environment["python"])),
+        "-m",
+        _BRIDGE_PACKAGE,
+        "--framework",
+        framework_id,
+    ]
+
+
 def _run_venv_repetition(
     framework_id: str,
     run_id: str,
@@ -221,11 +277,19 @@ def _run_venv_repetition(
     environment = probe(framework_id)
     if not environment:
         reason = (
-            f"SDK ortamı hazır değil (framework={framework_id}; venv yok veya "
+            f"SDK ortamı hazır değil (framework={framework_id}; venv/node yok veya "
             f"SDK import'u başarısız)"
         )
         return common.unavailable(f"{oci_note} — {reason}" if oci_note else reason)
-    python = Path(environment["python"])
+    bridge_argv = _venv_bridge_argv(framework_id, environment)
+    if bridge_argv is None:
+        # Yalnız mastra bu dala düşebilir (python dalı None döndürmez): node yok
+        # ya da Node köprü betiği henüz üretilmedi — sahte koşum yok, dürüst not.
+        reason = (
+            f"mastra köprüsü yok: node bulunamadı ya da node_bridge.mjs "
+            f"üretilmedi (framework={framework_id})"
+        )
+        return common.unavailable(f"{oci_note} — {reason}" if oci_note else reason)
     try:
         task = common.build_bridge_task(run_id, experiment_id, candidate_id, repetition, input_ref)
     except (OSError, RuntimeError) as exc:
@@ -234,8 +298,8 @@ def _run_venv_repetition(
     started = time.perf_counter()
     child_ledger = REPO_ROOT / "data" / f"sdk_child_ledger_{run_id}.jsonl"
     try:
-        completed = subprocess.run(  # noqa: S603 — sabit argümanlar, pinli venv yorumlayıcısı
-            [str(python), "-m", _BRIDGE_PACKAGE, "--framework", framework_id],
+        completed = subprocess.run(  # noqa: S603 — sabit argümanlar, pinli yorumlayıcı/betik
+            bridge_argv,
             input=json.dumps(task),
             capture_output=True,
             text=True,
@@ -263,9 +327,16 @@ def _run_venv_repetition(
 
     if summary is None:
         # Özet yok: ya bridge import'u patladı (ortam sorunu → dürüst fallback)
-        # ya da beklenmedik bir çökme. Import hatalarını ayırt et.
+        # ya da beklenmedik bir çökme. Import hatalarını ayırt et; Node köprüsü
+        # için paket çözülemedi sinyalleri de ortam sorunudur (dürüst fallback).
         stderr_head = (completed.stderr or "")[-400:]
-        if "ModuleNotFoundError" in stderr_head or "ImportError" in stderr_head:
+        import_broken = (
+            "ModuleNotFoundError" in stderr_head
+            or "ImportError" in stderr_head
+            or "ERR_MODULE_NOT_FOUND" in stderr_head
+            or "Cannot find package" in stderr_head
+        )
+        if import_broken:
             head_last = stderr_head.strip().splitlines()[-1] if stderr_head.strip() else "bilinmiyor"
             reason = f"SDK köprüsü import hatası: {head_last}"
             return common.unavailable(f"{oci_note} — {reason}" if oci_note else reason)

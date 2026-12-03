@@ -38,7 +38,7 @@ export const FRAMEWORKS_DATA: FrameworkRecord[] = [
   { name: "Agno", caps: [2, 2, 1, 2, 2, 2, 1, 1, 1, 2], v: [85, 97, 95, 84], version: "3.2.1", architecture: "High-Speed Async" },
   { name: "LlamaAgents", caps: [2, 2, 1, 1, 2, 2, 2, 1, 1, 2], v: [86, 83, 82, 88], version: "2.26.1", architecture: "Event-Driven Workflow" },
   { name: "Smolagents", caps: [1, 1, 1, 1, 2, 2, 1, 0, 0, 1], v: [78, 94, 96, 81], version: "1.26.0", architecture: "Code-Action Minimal" },
-  { name: "Mastra", caps: [2, 2, 2, 2, 2, 2, 1, 2, 1, 2], v: [88, 89, 87, 87], version: "1.86.0", architecture: "Workflow & Sync" },
+  { name: "Mastra", caps: [2, 2, 2, 2, 2, 2, 1, 2, 1, 2], v: [88, 89, 87, 87], version: "1.87.0", architecture: "Workflow Engine" },
   { name: "Microsoft AF", caps: [2, 2, 2, 2, 2, 1, 2, 2, 2, 2], v: [91, 80, 76, 95], version: "1.26.0", architecture: "Enterprise Agent" },
 ];
 

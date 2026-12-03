@@ -1,0 +1,116 @@
+{
+  "backend": "venv",
+  "provider": "mock",
+  "results": [
+    {
+      "framework": "langgraph",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "langgraph": "1.0.5"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "google-adk",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "google-adk": "1.20.0"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "crewai",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "crewai": "1.15.47"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "agno",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "agno": "3.2.1"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "llama-agents",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "llama-agents": "2.26.1"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "microsoft-af",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "microsoft-af": "1.26.0"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "openai-agents",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "openai-agents": "0.26.1"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "pydantic-ai",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "pydantic-ai": "2.77.0"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "smolagents",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "smolagents": "1.26.0"
+      },
+      "output_status": "completed"
+    },
+    {
+      "framework": "mastra",
+      "status": "done",
+      "execution_mode": "sdk",
+      "error": null,
+      "conflict_count": 2,
+      "sdk_versions": {
+        "mastra": "1.87.0"
+      },
+      "output_status": "completed"
+    }
+  ]
+}

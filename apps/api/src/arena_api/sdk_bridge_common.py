@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -214,6 +215,10 @@ def venv_python() -> Path | None:
 
 def bridge_python(framework: str) -> Path | None:
     """Framework'in KENDİ yorumlayıcısı (pilot venv ya da izole köprü venv)."""
+    if framework == "mastra":
+        # mastra TypeScript/Node.js'tir: Python yorumlayıcısı YOK; komut
+        # bridge_node_command()'den gelir (dürüst None — sahte python koşumu yok).
+        return None
     if framework not in _BRIDGE_VENV_FRAMEWORKS:
         return venv_python()
     root = REPO_ROOT / "benchmarks" / "bridges" / framework / ".venv"
@@ -225,6 +230,31 @@ def bridge_python(framework: str) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+# mastra (TypeScript/Node.js): yorumlayıcı python değil node; giriş dosyası
+# sabit ve repo kökünden çözülür (REPO_ROOT yukarıdaki parents[4] çözümüyle aynı).
+_NODE_BRIDGE_SCRIPT = REPO_ROOT / "benchmarks" / "bridges" / "mastra" / "node_bridge.mjs"
+
+
+def node_exe() -> str | None:
+    """Node yorumlayıcısı (PATH'ten); bulunamazsa None — sahte koşum üretilmez."""
+    return shutil.which("node")
+
+
+def bridge_node_command() -> list[str] | None:
+    """mastra köprü komutu: [node, benchmarks/bridges/mastra/node_bridge.mjs].
+
+    CLI semantiği Python köprüsüyle birebir aynıdır (stdin'e TEK JSON görev,
+    stdout'a JSONL olay akışı + son ``sdk_run_summary``); node tarafında ek
+    flag gerekmez. node bulunamazsa ya da köprü betiği henüz üretilmemişse
+    None döner — çağıran (probe/run) dürüstçe kullanılamazlık yoluna düşer,
+    sahte "sdk" koşumu üretilmez.
+    """
+    node = node_exe()
+    if node is None or not _NODE_BRIDGE_SCRIPT.is_file():
+        return None
+    return [node, str(_NODE_BRIDGE_SCRIPT)]
 
 
 def child_env(run_id: str) -> dict[str, str]:

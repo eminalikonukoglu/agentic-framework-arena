@@ -32,6 +32,12 @@ _CASES = [
     ("arena-worker-openai-agents:local", "openai-agents", "0.26.1"),
     ("arena-worker-pydantic-ai:local", "pydantic-ai", "2.77.0"),
     ("arena-worker-smolagents:local", "smolagents", "1.26.0"),
+    # mastra (Node.js): pin A'nın üreteceği benchmarks/bridges/mastra/package.json
+    # bağımlılığından okunacak; köprü henüz repo'da OLMADIĞI için geçici
+    # placeholder. Placeholder dürüsttür: gerçek npm sürüm dizesi bu değere
+    # eşit olamaz → pin düzeltilmeden test asla yanlış-pozitif geçemez
+    # (imaj da yerelde olmadığından pratikte zaten SKIP olur).
+    ("arena-worker-mastra:local", "mastra", "1.87.0"),
 ]
 
 _TASK = {

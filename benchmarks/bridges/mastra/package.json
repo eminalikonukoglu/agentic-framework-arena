@@ -1,0 +1,17 @@
+{
+  "name": "arena-mastra-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agentic Arena SDK köprüsü: mastra (gerçek SDK orkestrasyonu) — stdin JSON görev, stdout JSONL olay akışı",
+  "type": "module",
+  "main": "node_bridge.mjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@mastra/core": "1.87.0",
+    "ai": "5.0.295",
+    "js-tiktoken": "1.0.21",
+    "zod": "3.25.76"
+  }
+}
