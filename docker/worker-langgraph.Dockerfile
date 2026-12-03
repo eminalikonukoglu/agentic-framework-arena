@@ -24,6 +24,7 @@ RUN pip install --no-cache-dir \
     "pydantic-settings>=2.0,<3" \
     "structlog>=24,<25" \
     "tiktoken>=0.8,<1" \
+    "httpx>=0.27,<1" \
     "pyyaml>=6,<7"
 
 ENV PYTHONPATH=/app/packages/kernel/src:/app/packages/contracts/python/src:/app/packages/worker-sdk/python/src:/app/services/model_gateway/src:/app

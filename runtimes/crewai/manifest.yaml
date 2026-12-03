@@ -5,8 +5,8 @@ package: crewai
 release_version: "1.15.47"
 # ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
 # alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
-image_digest: ""
-lockfile_sha256: ""
+image_digest: "sha256:e9cc72f3a1eb41d2af0b3c506f7ffdb7ba3f141c8eba9540fabd303bc721c276"
+lockfile_sha256: "5e68dbefb474dd907d8061989305cce4704651ea3acdddcd1cbcaa3a5a631d5b"
 docs_revision: "v1.15.47"
 worker_protocol: 1
 # [SDK entegrasyonu 2026-12-03] Koşular KENDİ izole köprü venv'inde
@@ -15,8 +15,10 @@ worker_protocol: 1
 # dürüst şekilde `sdk.fallback` olayıyla referans işçiye düşer — asla "sdk"
 # gibi gösterilmez. Kanıt: benchmarks/bridges/crewai venv'i, mock sağlayıcıyla
 # conflict_count=2 (public doc-review sample'ları).
-# OCI imajı HENÜZ üretilmedi: image_digest/lockfile_sha256 bilinçli boş;
-# capability değerleri hâlâ beyandır (declared) — platform doğrulaması yok.
+# 2026-12-03: imaj kullanıcı düzeyinde üretildi ve YEREL registry'ye
+# (arena-registry, 127.0.0.1:5555 — kimlik gerektirmeyen gerçek bir OCI
+# registry) push edildi; digest gerçek manifest özetidir. Lockfile: bridge
+# venv'inin uv.lock'u (benchmarks/bridges/crewai/uv.lock).
 simulation: sdk-integration
 implementation: native-worker
 capabilities:

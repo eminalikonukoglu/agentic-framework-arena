@@ -25,6 +25,13 @@ import pytest
 _CASES = [
     ("arena-worker-langgraph:local", "langgraph", "1.0.5"),
     ("arena-worker-adk:local", "google-adk", "1.20.0"),
+    ("arena-worker-crewai:local", "crewai", "1.15.47"),
+    ("arena-worker-agno:local", "agno", "3.2.1"),
+    ("arena-worker-llama-agents:local", "llama-agents", "2.26.1"),
+    ("arena-worker-microsoft-af:local", "microsoft-af", "1.26.0"),
+    ("arena-worker-openai-agents:local", "openai-agents", "0.26.1"),
+    ("arena-worker-pydantic-ai:local", "pydantic-ai", "2.77.0"),
+    ("arena-worker-smolagents:local", "smolagents", "1.26.0"),
 ]
 
 _TASK = {
@@ -118,7 +125,13 @@ def test_worker_runs_isolated_in_oci_image(
         line = line.strip()
         if not line:
             continue
-        record = json.loads(line)
+        try:
+            record = json.loads(line)
+        except ValueError:
+            # SDK'ların kendi günlük satırları (crewai/smolagents) JSON değildir;
+            # üretim parser'ı (sdk_bridge_common.parse_bridge_stream) da bunlara
+            # toleranslıdır — köprü olayları JSONL kuralına uymaya devam eder.
+            continue
         if record.get("type") == "sdk_run_summary":
             summary = record
         else:

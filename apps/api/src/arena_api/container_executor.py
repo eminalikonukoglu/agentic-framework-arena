@@ -28,6 +28,13 @@ from arena_api import sdk_bridge_common as common
 IMAGES: dict[str, str] = {
     "langgraph": "arena-worker-langgraph:local",
     "google-adk": "arena-worker-adk:local",
+    "crewai": "arena-worker-crewai:local",
+    "agno": "arena-worker-agno:local",
+    "llama-agents": "arena-worker-llama-agents:local",
+    "microsoft-af": "arena-worker-microsoft-af:local",
+    "openai-agents": "arena-worker-openai-agents:local",
+    "pydantic-ai": "arena-worker-pydantic-ai:local",
+    "smolagents": "arena-worker-smolagents:local",
 }
 
 BACKEND_ENV = "ARENA_SDK_BACKEND"

@@ -6,8 +6,8 @@ package: agent-framework
 release_version: "1.26.0"
 # ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
 # alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
-image_digest: ""
-lockfile_sha256: ""
+image_digest: "sha256:98db3f248f3535ed06fa75487b6cf731c40a2e3e48b5f071cfd0ab4cc7fcb28c"
+lockfile_sha256: "f1da2f6e54dd55b41aa020a2d8e9bf2fc9abb851792ea4deba6285249499c2e1"
 docs_revision: "v1.26.0"
 worker_protocol: 1
 # [SDK entegrasyonu 2026-12-03] Koşular KENDİ izole köprü venv'inde
@@ -16,8 +16,10 @@ worker_protocol: 1
 # dürüst şekilde `sdk.fallback` olayıyla referans işçiye düşer — asla "sdk"
 # gibi gösterilmez. Kanıt: benchmarks/bridges/microsoft-af venv'i, mock sağlayıcıyla
 # conflict_count=2 (public doc-review sample'ları).
-# OCI imajı HENÜZ üretilmedi: image_digest/lockfile_sha256 bilinçli boş;
-# capability değerleri hâlâ beyandır (declared) — platform doğrulaması yok.
+# 2026-12-03: imaj kullanıcı düzeyinde üretildi ve YEREL registry'ye
+# (arena-registry, 127.0.0.1:5555 — kimlik gerektirmeyen gerçek bir OCI
+# registry) push edildi; digest gerçek manifest özetidir. Lockfile: bridge
+# venv'inin uv.lock'u (benchmarks/bridges/microsoft-af/uv.lock).
 simulation: sdk-integration
 implementation: native-worker
 capabilities:

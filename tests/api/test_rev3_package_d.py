@@ -69,14 +69,25 @@ def test_experiment_cancel_propagates_inward(monkeypatch):
 def test_all_manifests_declare_simulation_not_verification():
     """D3: 10 manifest'te simulation/implementation alanları var, iddialar declared.
 
-    B kapanışı güncellemesi: langgraph + google-adk artık pilot venv'inde
-    GERÇEK SDK orkestrasyonuyla koşulduğu için `sdk-integration/native-worker`
-    beyan eder (tests/api/test_pilot_sdk_bridge.py bunu gerçekten doğrular);
-    diğer 8 framework dürüstçe `reference-worker/embedded-sim` kalır. Her iki
+    B kapanışı + 9-framework genişletmesi (2026-12-03): langgraph, google-adk ve
+    diğer 7 Python framework'ü KENDİ izole venv'inde GERÇEK SDK orkestrasyonuyla
+    koşulduğu için `sdk-integration/native-worker` beyan eder
+    (tests/api/test_pilot_sdk_bridge.py bunu gerçekten doğrular); mastra
+    (TypeScript) dürüstçe `reference-worker/embedded-sim` kalır. Her iki
     durumda da capability iddiası `declared` (doğrulanmamış) olmalı.
     """
     assert len(runner.DEFAULT_FRAMEWORKS) == 10
-    sdk_integrated = {"langgraph", "google-adk"}
+    sdk_integrated = {
+        "langgraph",
+        "google-adk",
+        "crewai",
+        "agno",
+        "llama-agents",
+        "microsoft-af",
+        "openai-agents",
+        "pydantic-ai",
+        "smolagents",
+    }
     for framework_id in runner.DEFAULT_FRAMEWORKS:
         manifest = runner.load_manifest(framework_id)
         if framework_id in sdk_integrated:

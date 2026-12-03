@@ -9,8 +9,8 @@ package: llama-index-workflows
 release_version: "2.26.1"
 # ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
 # alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
-image_digest: ""
-lockfile_sha256: ""
+image_digest: "sha256:bf819ff6778f44cd3175b5525ff88f708c077fc4328a90b361061b7f6e3f2af6"
+lockfile_sha256: "5b988f78c3fbf83a0e9ed611e879330d91dec1979bc736dc90b463a65baa40f4"
 docs_revision: "v2.26.1"
 worker_protocol: 1
 # [SDK entegrasyonu 2026-12-03] Koşular KENDİ izole köprü venv'inde
@@ -19,8 +19,10 @@ worker_protocol: 1
 # dürüst şekilde `sdk.fallback` olayıyla referans işçiye düşer — asla "sdk"
 # gibi gösterilmez. Kanıt: benchmarks/bridges/llama-agents venv'i, mock sağlayıcıyla
 # conflict_count=2 (public doc-review sample'ları).
-# OCI imajı HENÜZ üretilmedi: image_digest/lockfile_sha256 bilinçli boş;
-# capability değerleri hâlâ beyandır (declared) — platform doğrulaması yok.
+# 2026-12-03: imaj kullanıcı düzeyinde üretildi ve YEREL registry'ye
+# (arena-registry, 127.0.0.1:5555 — kimlik gerektirmeyen gerçek bir OCI
+# registry) push edildi; digest gerçek manifest özetidir. Lockfile: bridge
+# venv'inin uv.lock'u (benchmarks/bridges/llama-agents/uv.lock).
 simulation: sdk-integration
 implementation: native-worker
 capabilities:

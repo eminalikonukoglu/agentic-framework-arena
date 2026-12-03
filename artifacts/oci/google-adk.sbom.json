@@ -1,10 +1,10 @@
 {
   "framework": "google-adk",
   "image": "arena-worker-adk:local",
-  "image_id": "sha256:0933d45bc177adaf4777278bd7b4c797e1c030ccb1d88cd5940e98031e537411",
-  "image_created": "2026-12-02T14:42:38.782016108Z",
+  "image_id": "sha256:c0b887ab15a858e33207937e0574f13ba1d2ca5d796f1ac69cd29a13f5c4840e",
+  "image_created": "2026-12-03T06:56:58.387166483Z",
   "python": "Python 3.12.16",
-  "generated_at": "2026-12-02T14:44:42.479292+00:00",
+  "generated_at": "2026-12-03T07:15:46.853493+00:00",
   "inventory_method": "pip list --format json (imaj içinde koştu)",
   "package_count": 116,
   "packages": [
@@ -42,7 +42,7 @@
     },
     {
       "name": "Authlib",
-      "version": "1.9.10"
+      "version": "1.9.11"
     },
     {
       "name": "certifi",
@@ -98,7 +98,7 @@
     },
     {
       "name": "google-auth",
-      "version": "2.63.1"
+      "version": "2.63.2"
     },
     {
       "name": "google-auth-httplib2",
@@ -138,7 +138,7 @@
     },
     {
       "name": "google-cloud-logging",
-      "version": "3.17.1"
+      "version": "3.17.2"
     },
     {
       "name": "google-cloud-monitoring",
@@ -382,7 +382,7 @@
     },
     {
       "name": "regex",
-      "version": "2026.11.30"
+      "version": "2026.12.2"
     },
     {
       "name": "requests",

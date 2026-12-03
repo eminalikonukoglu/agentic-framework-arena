@@ -5,8 +5,8 @@ package: pydantic-ai
 release_version: "2.77.0"
 # ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
 # alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
-image_digest: ""
-lockfile_sha256: ""
+image_digest: "sha256:5b1229132e015b493c2b546a02bf4a7003f722460f5cd7192b136d2a282be40f"
+lockfile_sha256: "cfbed1d9dba05f803bcbfc9ed29ac4401cd39697304c3eb8861fbd0f4e30160e"
 docs_revision: "v2.77.0"
 worker_protocol: 1
 # [SDK entegrasyonu 2026-12-03] Koşular KENDİ izole köprü venv'inde
@@ -15,8 +15,10 @@ worker_protocol: 1
 # dürüst şekilde `sdk.fallback` olayıyla referans işçiye düşer — asla "sdk"
 # gibi gösterilmez. Kanıt: benchmarks/bridges/pydantic-ai venv'i, mock sağlayıcıyla
 # conflict_count=2 (public doc-review sample'ları).
-# OCI imajı HENÜZ üretilmedi: image_digest/lockfile_sha256 bilinçli boş;
-# capability değerleri hâlâ beyandır (declared) — platform doğrulaması yok.
+# 2026-12-03: imaj kullanıcı düzeyinde üretildi ve YEREL registry'ye
+# (arena-registry, 127.0.0.1:5555 — kimlik gerektirmeyen gerçek bir OCI
+# registry) push edildi; digest gerçek manifest özetidir. Lockfile: bridge
+# venv'inin uv.lock'u (benchmarks/bridges/pydantic-ai/uv.lock).
 simulation: sdk-integration
 implementation: native-worker
 capabilities:

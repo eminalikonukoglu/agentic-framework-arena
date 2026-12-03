@@ -35,6 +35,13 @@ OUT_DIR = ROOT / "artifacts" / "oci"
 TARGETS = [
     ("langgraph", "arena-worker-langgraph:local", "langgraph", "1.0.5"),
     ("google-adk", "arena-worker-adk:local", "google-adk", "1.20.0"),
+    ("crewai", "arena-worker-crewai:local", "crewai", "1.15.47"),
+    ("agno", "arena-worker-agno:local", "agno", "3.2.1"),
+    ("llama-agents", "arena-worker-llama-agents:local", "llama-index-workflows", "2.26.1"),
+    ("microsoft-af", "arena-worker-microsoft-af:local", "agent-framework", "1.26.0"),
+    ("openai-agents", "arena-worker-openai-agents:local", "openai-agents", "0.26.1"),
+    ("pydantic-ai", "arena-worker-pydantic-ai:local", "pydantic-ai", "2.77.0"),
+    ("smolagents", "arena-worker-smolagents:local", "smolagents", "1.26.0"),
 ]
 
 

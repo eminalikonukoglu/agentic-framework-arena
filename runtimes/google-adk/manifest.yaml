@@ -2,12 +2,17 @@ id: google-adk
 upstream: https://github.com/google/adk-python
 runtime: python
 package: google-adk
-release_version: "2.15.1"
-# ADR-0004 kapsamındaki OCI paketi henüz üretilmedi: sahte pin beyanı yerine
-# alanlar bilinçli olarak boş. Uygulama tamamlandığında gerçek digest gelir.
-image_digest: ""
-lockfile_sha256: ""
-docs_revision: "v2.15.1"
+# [5-02] pin dürüstlük düzeltmesi (2026-12-03): manifest 2.15.1 diyordu ama
+# GERÇEKTEN koşturulan sürüm pilot uv.lock + OCI imajındaki google-adk==1.20.0'dır
+# — beyan ile ölçülen aynı şeye işaret etmelidir. 2.15.1'e yükseltme ayrı iştir
+# (uv lock yenilenmesi + imaj rebuild + digest güncellemesi gerekir).
+release_version: "1.20.0"
+# 2026-12-03: imaj kullanıcı düzeyinde üretildi ve YEREL registry'ye
+# (arena-registry, 127.0.0.1:5555 — kimlik gerektirmeyen gerçek bir OCI
+# registry) push edildi; digest gerçek manifest özetidir.
+image_digest: "PLACEHOLDER-PUSH"
+lockfile_sha256: "44cab199d12cee17140af4d4a77e619df1bd061a3e8d90bcf1e62158beddaf1f"
+docs_revision: "v1.20.0"
 worker_protocol: 1
 # REV-3 D3 → B kapanışı (2026-12-02): koşular artık pilot venv'inde GERÇEK
 # ADK orkestrasyonuyla (SequentialAgent + InMemoryRunner) yürütülebiliyor

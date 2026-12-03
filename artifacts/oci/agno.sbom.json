@@ -1,0 +1,173 @@
+{
+  "framework": "agno",
+  "image": "arena-worker-agno:local",
+  "image_id": "sha256:335eadb9bc292a9103138733d362eb92dbfbdeba789d74772be17b6d73d59b9e",
+  "image_created": "2026-12-03T07:00:54.065459441Z",
+  "python": "Python 3.12.16",
+  "generated_at": "2026-12-03T07:16:06.684730+00:00",
+  "inventory_method": "pip list --format json (imaj içinde koştu)",
+  "package_count": 38,
+  "packages": [
+    {
+      "name": "agno",
+      "version": "3.2.1"
+    },
+    {
+      "name": "agnoctl",
+      "version": "0.2.1"
+    },
+    {
+      "name": "annotated-doc",
+      "version": "0.0.7"
+    },
+    {
+      "name": "annotated-types",
+      "version": "0.8.0"
+    },
+    {
+      "name": "anyio",
+      "version": "4.16.0"
+    },
+    {
+      "name": "certifi",
+      "version": "2026.11.20"
+    },
+    {
+      "name": "charset-normalizer",
+      "version": "3.5.3"
+    },
+    {
+      "name": "docstring_parser",
+      "version": "0.18.0"
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0"
+    },
+    {
+      "name": "h2",
+      "version": "4.4.1"
+    },
+    {
+      "name": "hpack",
+      "version": "4.2.0"
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9"
+    },
+    {
+      "name": "httpx",
+      "version": "0.29.0"
+    },
+    {
+      "name": "hyperframe",
+      "version": "6.1.0"
+    },
+    {
+      "name": "idna",
+      "version": "3.20"
+    },
+    {
+      "name": "markdown-it-py",
+      "version": "4.3.0"
+    },
+    {
+      "name": "mdurl",
+      "version": "0.1.2"
+    },
+    {
+      "name": "packaging",
+      "version": "26.4"
+    },
+    {
+      "name": "pip",
+      "version": "25.0.1"
+    },
+    {
+      "name": "prompt_toolkit",
+      "version": "3.0.53"
+    },
+    {
+      "name": "pydantic",
+      "version": "2.14.4"
+    },
+    {
+      "name": "pydantic_core",
+      "version": "2.50.5"
+    },
+    {
+      "name": "pydantic-settings",
+      "version": "2.16.3"
+    },
+    {
+      "name": "Pygments",
+      "version": "2.21.0"
+    },
+    {
+      "name": "python-dotenv",
+      "version": "1.2.4"
+    },
+    {
+      "name": "PyYAML",
+      "version": "6.0.4"
+    },
+    {
+      "name": "questionary",
+      "version": "2.1.1"
+    },
+    {
+      "name": "regex",
+      "version": "2026.12.2"
+    },
+    {
+      "name": "requests",
+      "version": "2.34.2"
+    },
+    {
+      "name": "rich",
+      "version": "15.0.0"
+    },
+    {
+      "name": "shellingham",
+      "version": "1.5.4"
+    },
+    {
+      "name": "structlog",
+      "version": "24.4.0"
+    },
+    {
+      "name": "tiktoken",
+      "version": "0.14.0"
+    },
+    {
+      "name": "typer",
+      "version": "0.29.3"
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0"
+    },
+    {
+      "name": "typing-inspection",
+      "version": "0.4.5"
+    },
+    {
+      "name": "urllib3",
+      "version": "2.8.0"
+    },
+    {
+      "name": "wcwidth",
+      "version": "0.9.5"
+    }
+  ],
+  "pinned_expectation": {
+    "package": "agno",
+    "version": "3.2.1"
+  },
+  "pinned_match": true,
+  "honest_notes": [
+    "image_id yerel config özetidir; registry digest'i değildir",
+    "SBOM şeması SPDX/CycloneDX değildir — minimal doğrulanabilir envanter"
+  ]
+}

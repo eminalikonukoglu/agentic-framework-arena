@@ -91,7 +91,7 @@ def test_oci_fallback_is_honest_not_fake(monkeypatch: pytest.MonkeyPatch) -> Non
 
     monkeypatch.setenv(container_executor.BACKEND_ENV, "oci")
     monkeypatch.setattr(container_executor, "run_container_repetition", fake_unavailable)
-    monkeypatch.setattr(sdk_executor, "probe", lambda: None)
+    monkeypatch.setattr(sdk_executor, "probe", lambda framework_id=None: None)
     outcome = sdk_executor.run_sdk_repetition(
         framework_id="langgraph",
         run_id="r2",
@@ -114,7 +114,7 @@ def test_default_backend_never_touches_container_path(monkeypatch: pytest.Monkey
         return {"status": "unavailable", "reason": "spy"}
 
     monkeypatch.setattr(container_executor, "run_container_repetition", spy)
-    monkeypatch.setattr(sdk_executor, "probe", lambda: None)
+    monkeypatch.setattr(sdk_executor, "probe", lambda framework_id=None: None)
     outcome = sdk_executor.run_sdk_repetition(
         framework_id="langgraph",
         run_id="r3",

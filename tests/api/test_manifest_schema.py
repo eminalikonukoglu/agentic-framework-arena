@@ -16,10 +16,13 @@ from arena_api import runner
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNTIMES_DIR = REPO_ROOT / "runtimes"
 
-# PyPI/npm'de kanıtlanmış gerçek sürümler (01.12.2026 itibarıyla güncel stabil).
+# PyPI'da kanıtlanmış gerçek sürümler — ama DÜRÜST kural: manifest, GERÇEKTEN
+# koşulan sürümü beyan eder (pilot uv.lock + OCI imajlarında pinli olan).
+# langgraph 1.2.24/google-adk 2.15.1 PyPI'ın güncel sürümüydü; ortam henüz
+# 1.0.5/1.20.0 koşuyor — yükseltme ayrı iştir, beyan ölçülene denk olmalı.
 EXPECTED_PINS = {
-    "langgraph": "1.2.24",
-    "google-adk": "2.15.1",
+    "langgraph": "1.0.5",
+    "google-adk": "1.20.0",
     "openai-agents": "0.26.1",
     "crewai": "1.15.47",
     "agno": "3.2.1",

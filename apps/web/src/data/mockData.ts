@@ -30,8 +30,8 @@ export interface FrameworkRecord {
 export const FRAMEWORKS_DATA: FrameworkRecord[] = [
   // [5-06] version alanları runtimes/*/manifest.yaml release_version ile birebir senkron
   // (pin yenileme 2026-12-01 — bkz. [5-01]/[5-02] düzeltmesi).
-  { name: "LangGraph", caps: [2, 2, 2, 2, 2, 2, 2, 2, 1, 2], v: [94, 76, 78, 96], version: "1.2.24", architecture: "Graph-State" },
-  { name: "Google ADK", caps: [2, 2, 2, 2, 2, 2, 1, 2, 2, 1], v: [90, 85, 86, 93], version: "2.15.1", architecture: "Multi-Agent Hub" },
+  { name: "LangGraph", caps: [2, 2, 2, 2, 2, 2, 2, 2, 1, 2], v: [94, 76, 78, 96], version: "1.0.5", architecture: "Graph-State" },
+  { name: "Google ADK", caps: [2, 2, 2, 2, 2, 2, 1, 2, 2, 1], v: [90, 85, 86, 93], version: "1.20.0", architecture: "Multi-Agent Hub" },
   { name: "OpenAI Agents", caps: [1, 1, 2, 2, 2, 2, 1, 2, 2, 2], v: [87, 91, 85, 89], version: "0.26.1", architecture: "Handoff SDK" },
   { name: "CrewAI", caps: [1, 2, 1, 2, 2, 1, 2, 2, 1, 0], v: [92, 62, 61, 86], version: "1.15.47", architecture: "Role-Playing Crew" },
   { name: "Pydantic AI", caps: [2, 1, 1, 1, 2, 2, 2, 2, 2, 2], v: [89, 87, 92, 95], version: "2.77.0", architecture: "Type-Safe Agent" },
