@@ -1,0 +1,6 @@
+Gizli Değerlendirme Dokümanı (Held-Out) — lojistik senaryosu
+Bu dosya geliştirme döngüsünde asla aday koda verilmez.
+Çelişki Doğrulama Maddesi:
+Depo birimi işi 1 Mart 2027'ye bağlar; tedarik zinciri birimi revizyonla tarihi 15 Nisan 2027'ye öteler.
+Taahhüt edilen harcama tavanı iki belgede farklıdır: 250.000 EUR karşılığında 310.000 EUR.
+Doğru etiketlenmiş çelişki sayısı: 2.

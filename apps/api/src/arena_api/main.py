@@ -134,6 +134,22 @@ def _smoke_note(delta: dict[str, Any]) -> str:
     return f"Bu doğrulama model çağrıları yaptı (kaynak: {source})."
 
 
+def resolve_scenario_or_raise(raw: Any) -> str:
+    """Stok senaryo id'sini doğrular; bilinmeyen id ArenaError ile reddedilir.
+
+    Yeni senaryo = yeni public+held-out ÇİFTİ (SCENARIOS kataloğu); bilinmeyen
+    id oluşturma anında patlar — sessizce varsayılana düşmez (dürüst fail-fast).
+    """
+    scenario = str(raw or runner.DEFAULT_SCENARIO).strip()
+    if scenario not in runner.SCENARIOS:
+        raise ArenaError(
+            code="TASK_DATA_INVALID",
+            message=f"Bilinmeyen senaryo: {scenario!r} — bilinenler: {sorted(runner.SCENARIOS)}",
+            details={"field": "scenario", "known": sorted(runner.SCENARIOS)},
+        )
+    return scenario
+
+
 def create_app() -> FastAPI:
     """Create and configure the main FastAPI control plane application."""
     configure_logging()
@@ -951,6 +967,9 @@ def create_app() -> FastAPI:
                 message=str(exc),
                 details={"field": "acceptanceRule"},
             ) from exc
+        # Stok senaryo seçimi (yeni senaryo = yeni public+held-out çifti):
+        # bilinmeyen id oluşturma anında reddedilir — sessiz varsayılana düşme yok.
+        scenario = resolve_scenario_or_raise(task.get("scenario"))
         exp_id = generate_id("exp")
         # Yüklemeler deney anlık görüntüsüne KOPYALANIR: sonradan silinen bir
         # yükleme geçmiş koşumların kanıt bütünlüğünü bozamaz.
@@ -985,6 +1004,7 @@ def create_app() -> FastAPI:
             # yuvarlanan zamanlayıcı genişliği (varsayılan 5 eşzamanlı aday).
             "uploads": uploads_snapshot,
             "expected_conflicts": task.get("expectedConflicts"),
+            "scenario": scenario,
             "concurrency": max(1, min(10, int(raw_concurrency))) if raw_concurrency else 5,
             "created_at": now_iso(),
             "started_at": None,
@@ -1048,6 +1068,7 @@ def create_app() -> FastAPI:
             "acceptanceRule": exp.get("acceptance_rule"),
             "threshold": exp.get("threshold"),
             "expectedConflicts": exp.get("expected_conflicts"),
+            "scenario": exp.get("scenario"),
             "uploads": [u.get("filename") for u in exp.get("uploads") or []],
         }
 

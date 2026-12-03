@@ -1,0 +1,6 @@
+Gizli Değerlendirme Dokümanı (Held-Out) — lojistik senaryosu
+Bu dosya geliştirme döngüsünde asla aday koda verilmez.
+Çelişki Doğrulama Maddesi:
+Yük sevkiyatının bitiş günü konusunda iki tarih görünür: 1 Mart 2027 ve 15 Nisan 2027.
+Ödeme üst sınırı da çelişir: 250.000 EUR ile 310.000 EUR aynı anda iddia edilir.
+Doğru etiketlenmiş çelişki sayısı: 2.

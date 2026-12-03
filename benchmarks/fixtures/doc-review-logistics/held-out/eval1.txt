@@ -1,0 +1,6 @@
+Gizli Değerlendirme Dokümanı (Held-Out) — lojistik senaryosu
+Bu dosya geliştirme döngüsünde asla aday koda verilmez.
+Çelişki Doğrulama Maddesi:
+Belge 1 teslim tarihini 1 Mart 2027 olarak bildirirken, Belge 2 15 Nisan 2027 tarihini verir.
+Belge 1 bütçeyi 250.000 EUR, Belge 2 ise 310.000 EUR olarak tanımlar.
+Doğru etiketlenmiş çelişki sayısı: 2.

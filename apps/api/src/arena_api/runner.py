@@ -38,6 +38,14 @@ ROOT = Path(__file__).resolve().parents[4]
 RUNTIMES_DIR = ROOT / "runtimes"
 FIXTURE_DIR = ROOT / "benchmarks" / "fixtures" / "doc-review"
 
+# Stok senaryo kataloğu: her senaryo KENDİ public+held-out çiftini taşır
+# (yeni senaryo ekleme = yeni ÇİFT; yalnız held-out dosyası değil).
+SCENARIOS: dict[str, Path] = {
+    "doc-review": FIXTURE_DIR,
+    "doc-review-logistics": ROOT / "benchmarks" / "fixtures" / "doc-review-logistics",
+}
+DEFAULT_SCENARIO = "doc-review"
+
 # F-21: duration differences below this many milliseconds count as a speed tie.
 SPEED_TIE_MS = 10.0
 
@@ -327,23 +335,40 @@ def validate_manifest(manifest: dict[str, Any], framework_id: str) -> list[str]:
 # --------------------------------------------------------------------------- fixtures / evaluation
 
 
-def fixture_state() -> dict[str, Any]:
+class ScenarioNotFoundError(ValueError):
+    """Bilinmeyen stok senaryo id'si (SCENARIOS kataloğunda yok)."""
+
+    def __init__(self, scenario_id: str) -> None:
+        super().__init__(
+            f"Bilinmeyen senaryo: {scenario_id!r} — bilinen senaryolar: {sorted(SCENARIOS)}"
+        )
+
+
+def fixture_state(scenario_id: str = DEFAULT_SCENARIO) -> dict[str, Any]:
     """Verify fixture integrity (sha256 vs manifest) and read the labeled conflict count.
 
     D5 sampleCount uygulaması (denetim kapanışı): artık TÜM held-out örnekleri
     okunur — her örnek kendi etiket sayısını ve (varsa) aspect tanımlarını taşır.
     ``labeled_conflicts`` geriye dönük uyumluluk için ilk örneğin etiketi kalır;
     çok örnekli seçim ``plan_sample_selection`` ile yapılır.
+
+    ``scenario_id`` stok senaryo kataloğundan (``SCENARIOS``) seçer: her senaryo
+    kendi public+held-out ÇİFTİNE sahiptir. Bilinmeyen senaryo id'si
+    ScenarioNotFoundError ile patlar (sessizce varsayılana düşmez — dürüst
+    fail-fast).
     """
-    manifest = json.loads((FIXTURE_DIR / "manifest.json").read_text(encoding="utf-8"))
+    fixture_dir = SCENARIOS.get(scenario_id)
+    if fixture_dir is None:
+        raise ScenarioNotFoundError(scenario_id)
+    manifest = json.loads((fixture_dir / "manifest.json").read_text(encoding="utf-8"))
     verified = True
     for entry in [*manifest["public_samples"], *manifest["held_out_samples"]]:
-        data = (FIXTURE_DIR / entry["path"]).read_bytes().replace(b"\r\n", b"\n")  # autocrlf-safe
+        data = (fixture_dir / entry["path"]).read_bytes().replace(b"\r\n", b"\n")  # autocrlf-safe
         if hashlib.sha256(data).hexdigest() != entry["sha256"]:
             verified = False
     held_out_entries: list[dict[str, Any]] = []
     for entry in manifest["held_out_samples"]:
-        held_out = (FIXTURE_DIR / entry["path"]).read_text(encoding="utf-8")
+        held_out = (fixture_dir / entry["path"]).read_text(encoding="utf-8")
         match = re.search(r"çelişki sayısı:\s*(\d+)", held_out)
         labeled = int(match.group(1)) if match else 0
         held_out_entries.append({
@@ -353,10 +378,15 @@ def fixture_state() -> dict[str, Any]:
         })
     return {
         "benchmark_id": manifest["benchmark_id"],
+        "scenario": scenario_id,
         "integrity_verified": verified,
         "labeled_conflicts": held_out_entries[0]["labeled"] if held_out_entries else 0,
         "held_out_samples": held_out_entries,
-        "public_input": f"benchmarks/fixtures/doc-review/{manifest['public_samples'][0]['path']}",
+        # NOT: public_input senaryo klasörünü işaret eder; köprü klasördeki TÜM
+        # .txt dosyalarını belge olarak okur (documents_from_input).
+        "public_input": (
+            f"benchmarks/fixtures/{scenario_id}/{manifest['public_samples'][0]['path']}"
+        ),
     }
 
 

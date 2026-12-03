@@ -788,7 +788,9 @@ class ArenaState:
                 # etiket yalnız beyan edildiyse vardır (yoksa dürüst etiketsiz mod).
                 fixture = runner.custom_fixture_state(staged_dir, exp.get("expected_conflicts"))
             else:
-                fixture = runner.fixture_state()
+                # Stok senaryo seçimi: deneyin senaryo alanı (varsayılan doc-review);
+                # her senaryo kendi public+held-out çiftiyle gelir.
+                fixture = runner.fixture_state(exp.get("scenario") or runner.DEFAULT_SCENARIO)
             exp["fixture"] = fixture
             if not fixture["integrity_verified"]:
                 raise RuntimeError("Benchmark fixture bütünlük doğrulaması başarısız (sha256 uyuşmuyor).")
