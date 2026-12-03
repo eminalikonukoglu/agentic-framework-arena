@@ -173,8 +173,9 @@ docker compose --profile core up -d --build
 ```
 
 This starts PostgreSQL, the API, the web UI, and an OTel collector. Reference
-workers execute inside the API process. The sandbox network in Compose is
-reserved for the planned worker isolation in ADR-0004. With this stack the
+workers execute inside the API process; real-SDK runs use the isolated
+per-framework OCI images from ADR-0004 (built with
+`scripts/build_worker_image.ps1`), not the Compose sandbox. With this stack the
 API's `DATABASE_URL` enables the experiment archive (terminal experiments +
 candidate metric summaries mirrored to PostgreSQL); locally without Compose the
 archive stays off unless you set `ARENA_DATABASE_URL` yourself. If port 5432 is
