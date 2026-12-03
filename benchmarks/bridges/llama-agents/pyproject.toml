@@ -1,0 +1,23 @@
+[project]
+name = "arena-bridge-llama_agents"
+version = "0.1.0"
+# Framework izole köprüsü: tek SDK + arena paketleri (çakışma yüzeyi en küçük).
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "arena-contracts",
+    "arena-gateway",
+    "arena-kernel",
+    "arena-worker-sdk",
+    "llama-index-workflows==2.26.1",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+
+[tool.uv.sources]
+arena-contracts = { path = "../../../packages/contracts/python", editable = true }
+arena-gateway = { path = "../../../services/model_gateway", editable = true }
+arena-kernel = { path = "../../../packages/kernel", editable = true }
+arena-worker-sdk = { path = "../../../packages/worker-sdk/python", editable = true }
